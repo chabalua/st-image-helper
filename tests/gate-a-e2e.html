@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Image Helper v46 — Gate A real E2E</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #11131a;
+            color: #f2f3f7;
+            font-family: system-ui, sans-serif;
+        }
+
+        #gate-a {
+            display: grid;
+            gap: 16px;
+            max-width: 1180px;
+            margin: 0 auto;
+        }
+
+        .gate-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 12px;
+        }
+
+        .gate-case {
+            display: grid;
+            gap: 8px;
+            padding: 14px;
+            border: 1px solid var(--ih46-border);
+            border-radius: var(--ih46-radius);
+            background: var(--ih46-bg-elevated);
+        }
+
+        .gate-case[data-state="pass"] {
+            border-color: var(--ih46-success);
+        }
+
+        .gate-case[data-state="fail"] {
+            border-color: var(--ih46-error);
+        }
+
+        .gate-detail {
+            min-height: 44px;
+            color: var(--ih46-text-muted);
+            overflow-wrap: anywhere;
+        }
+
+        .gate-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .gate-thumb {
+            width: 100%;
+            max-height: 240px;
+            object-fit: contain;
+            border-radius: var(--ih46-radius);
+            background: #08090d;
+        }
+    </style>
+</head>
+<body>
+    <main id="gate-a" data-ih46>
+        <section class="ih46-card">
+            <h1 class="ih46-page-title">Cổng A — Real ComfyUI E2E</h1>
+            <p class="ih46-page-desc">
+                Dùng workflow v46 đang active qua proxy SillyTavern. Test profile cố định:
+                512×512, 4 steps, batch 1. Prompt lấy từ fixture v45.1.
+            </p>
+            <div id="runtime" class="ih46-banner ih46-banner-info" role="status">Đang chuẩn bị runtime…</div>
+            <div class="gate-toolbar">
+                <button id="run-manual" class="ih46-btn ih46-btn-primary" disabled>Manual + persistence</button>
+                <button id="run-auto" class="ih46-btn ih46-btn-secondary" disabled>Auto multi-block</button>
+                <button id="run-streaming" class="ih46-btn ih46-btn-secondary" disabled>Streaming</button>
+                <button id="run-retry" class="ih46-btn ih46-btn-secondary" disabled>Retry</button>
+                <button id="run-cancel" class="ih46-btn ih46-btn-secondary" disabled>Cancel</button>
+                <button id="run-ownership" class="ih46-btn ih46-btn-secondary" disabled>Ownership isolation</button>
+                <button id="cleanup-media" class="ih46-btn ih46-btn-danger" disabled>Cleanup test media</button>
+            </div>
+        </section>
+
+        <section class="gate-grid">
+            <article id="case-manual" class="gate-case" data-state="pending">
+                <strong>Manual + media persistence</strong>
+                <span class="gate-detail">Chưa chạy</span>
+                <img class="gate-thumb" alt="Manual E2E output" hidden>
+            </article>
+            <article id="case-auto" class="gate-case" data-state="pending">
+                <strong>Auto multi-block queue</strong>
+                <span class="gate-detail">Chưa chạy</span>
+            </article>
+            <article id="case-streaming" class="gate-case" data-state="pending">
+                <strong>Streaming detector → generation</strong>
+                <span class="gate-detail">Chưa chạy</span>
+            </article>
+            <article id="case-retry" class="gate-case" data-state="pending">
+                <strong>Retry after real ComfyUI error</strong>
+                <span class="gate-detail">Chưa chạy</span>
+            </article>
+            <article id="case-cancel" class="gate-case" data-state="pending">
+                <strong>Cancel active proxy request</strong>
+                <span class="gate-detail">Chưa chạy</span>
+            </article>
+            <article id="case-ownership" class="gate-case" data-state="pending">
+                <strong>Swipe/delete/chat-switch isolation</strong>
+                <span class="gate-detail">Chưa chạy</span>
+            </article>
+            <article id="case-reload" class="gate-case" data-state="pending">
+                <strong>Media survives page reload</strong>
+                <span class="gate-detail">Chưa có media từ lần tải trước</span>
+            </article>
+            <article id="case-cleanup" class="gate-case" data-state="pending">
+                <strong>Delete unreferenced media</strong>
+                <span class="gate-detail">Chưa chạy</span>
+            </article>
+        </section>
+    </main>
+
+    <script type="module">
+        import { ComfyUIClient, injectGetRequestHeaders } from '../lib/comfyui-client.js';
+        import { GenerationService } from '../lib/generation-service.js';
+        import { generationSettingsToParams } from '../lib/workflow-service.js';
+        import { parseImgGenBlocks } from '../lib/img-gen-parser.js';
+        import { SequentialGenerationQueue } from '../lib/sequential-generation-queue.js';
+        import { StreamingImgGenDetector } from '../lib/streaming-img-gen-detector.js';
+        import { MediaRepository } from '../lib/media-repository.js';
+        import { createDefaultSettings } from '../lib/schema.js';
+        import {
+            captureMessageOwnership,
+            StaleMessageOwnershipError,
+        } from '../lib/message-ownership.js';
+        import { persistOwnedGeneration } from '../lib/chat-persistence.js';
+
+        const E2E_PROFILE = Object.freeze({
+            width: 512,
+            height: 512,
+            steps: 4,
+            cfg: 3.5,
+            sampler: 'euler',
+            scheduler: 'simple',
+            batchSize: 1,
+        });
+        const buttons = [...document.querySelectorAll('.gate-toolbar button')];
+        const mediaRefs = restoreMediaRefs();
+        let blocks = [];
+        let settings;
+        let workflowProfile;
+        let generationService;
+        let mediaRepository;
+        let busy = false;
+
+        const setCase = (name, state, detail) => {
+            const card = document.getElementById(`case-${name}`);
+            card.dataset.state = state;
+            card.querySelector('.gate-detail').textContent = detail;
+        };
+        const setBusy = value => {
+            busy = value;
+            for (const button of buttons) {
+                if (button.id === 'cleanup-media') {
+                    button.disabled = value || mediaRefs.length === 0;
+                } else {
+                    button.disabled = value || !generationService;
+                }
+            }
+            document.body.dataset.busy = String(value);
+        };
+        const runCase = async (name, operation) => {
+            if (busy) return;
+            setBusy(true);
+            setCase(name, 'running', 'Đang chạy qua local ComfyUI…');
+            try {
+                const detail = await operation();
+                setCase(name, 'pass', detail);
+            } catch (error) {
+                setCase(name, 'fail', error?.message || String(error));
+            } finally {
+                setBusy(false);
+            }
+        };
+
+        const persistResult = async (result, label) => {
+            const transient = result.images.map(image => (
+                `data:image/${image.format || 'png'};base64,${image.base64}`
+            ));
+            const refs = await mediaRepository.persistImages(transient, {
+                folder: 'Image Helper v46 Gate A',
+                filenamePrefix: label,
+            });
+            for (const ref of refs) {
+                if (!mediaRefs.some(item => item.id === ref.id)) mediaRefs.push(ref);
+            }
+            syncMediaQuery();
+            const response = await fetch(refs[0].url, { cache: 'no-store' });
+            if (!response.ok) throw new Error(`Media URL không đọc được: HTTP ${response.status}`);
+            return refs;
+        };
+
+        const generateBlock = async (block, seed, options = {}) => {
+            const generation = {
+                ...settings.generation,
+                ...(block.overrides || {}),
+                ...E2E_PROFILE,
+                ...(options.generation || {}),
+                negativePrompt: block.negativePrompt || settings.generation.negativePrompt || '',
+            };
+            const params = generationSettingsToParams(generation, block.prompt, seed);
+            return generationService.generate({
+                workflowRaw: workflowProfile.workflow,
+                params,
+                context: {},
+                connection: {
+                    url: `${settings.comfyui.protocol}://${settings.comfyui.host}:${settings.comfyui.port}`,
+                    auth: settings.comfyui.apiKey || '',
+                },
+                signal: options.signal || null,
+            });
+        };
+
+        document.getElementById('run-manual').addEventListener('click', () => runCase('manual', async () => {
+            const result = await generateBlock(blocks[1], 10001);
+            const refs = await persistResult(result, 'manual');
+            const image = document.querySelector('#case-manual img');
+            image.src = refs[0].url;
+            image.hidden = false;
+            return `1 request, 1 output, ${refs[0].format}; URL bền vững đọc được; base64 không được giữ trong metadata test.`;
+        }));
+
+        document.getElementById('run-auto').addEventListener('click', () => runCase('auto', async () => {
+            const order = [];
+            const queue = new SequentialGenerationQueue({
+                worker: async task => {
+                    order.push(task.block.index);
+                    const result = await generateBlock(task.block, 20001 + task.block.index);
+                    await persistResult(result, `auto-${task.block.index}`);
+                    return { imageCount: result.images.length };
+                },
+                getDelayMs: () => 25,
+            });
+            blocks.forEach(block => queue.enqueue({
+                id: `auto-${block.blockId}`,
+                chatId: 'gate-auto',
+                mesId: '0',
+                blockId: block.blockId,
+                block,
+            }));
+            const processed = await queue.drain();
+            queue.dispose();
+            if (processed.some(item => item.state !== 'ready')) {
+                throw new Error(`Queue có state lỗi: ${processed.map(item => item.state).join(', ')}`);
+            }
+            if (order.join(',') !== '0,1') throw new Error(`Sai thứ tự request: ${order.join(',')}`);
+            return `2 block → 2 request thật, thứ tự ${order.join(' → ')}, tất cả state ready.`;
+        }));
+
+        document.getElementById('run-streaming').addEventListener('click', () => runCase('streaming', async () => {
+            const source = `Đoạn mở đầu.\n${blocks[0].raw}\nĐoạn kết.`;
+            let emitted = 0;
+            let resolveDone;
+            let rejectDone;
+            const done = new Promise((resolve, reject) => {
+                resolveDone = resolve;
+                rejectDone = reject;
+            });
+            const detector = new StreamingImgGenDetector({
+                getDebounceMs: () => 30,
+                onBlocksReady: async payload => {
+                    try {
+                        emitted += payload.blocks.length;
+                        const result = await generateBlock(payload.blocks[0], 30001);
+                        await persistResult(result, 'streaming');
+                        resolveDone();
+                    } catch (error) {
+                        rejectDone(error);
+                    }
+                },
+                onError: rejectDone,
+            });
+            for (let end = 1; end <= source.length; end += 7) {
+                detector.ingest({
+                    sessionId: 'gate-stream',
+                    sourceText: source.slice(0, Math.min(end, source.length)),
+                });
+            }
+            detector.ingest({ sessionId: 'gate-stream', sourceText: source });
+            await done;
+            detector.dispose();
+            if (emitted !== 1) throw new Error(`Streaming phát ${emitted} block thay vì 1`);
+            return 'Tag bị chia theo chunk 7 ký tự; detector chỉ phát 1 block và tạo 1 ảnh thật.';
+        }));
+
+        document.getElementById('run-retry').addEventListener('click', () => runCase('retry', async () => {
+            let firstError = '';
+            try {
+                await generateBlock(blocks[0], 40001, {
+                    generation: { model: 'ih46-gate-a-missing-model.safetensors' },
+                });
+            } catch (error) {
+                firstError = error?.message || String(error);
+            }
+            if (!firstError) throw new Error('Request model lỗi không bị từ chối');
+            const result = await generateBlock(blocks[0], 40002);
+            await persistResult(result, 'retry-success');
+            return 'Attempt 1 bị ComfyUI từ chối đúng; attempt 2 dùng model hợp lệ và trả 1 ảnh.';
+        }));
+
+        document.getElementById('run-cancel').addEventListener('click', () => runCase('cancel', async () => {
+            const controller = new AbortController();
+            const request = generateBlock(blocks[0], 50001, {
+                signal: controller.signal,
+                generation: { steps: 30 },
+            });
+            setTimeout(() => controller.abort(new Error('Gate A cancel')), 150);
+            let cancelled = false;
+            try {
+                await request;
+            } catch (error) {
+                cancelled = controller.signal.aborted
+                    || error?.name === 'AbortError'
+                    || /abort|cancel/i.test(error?.message || '');
+            }
+            if (!cancelled) throw new Error('Request không phản hồi AbortSignal');
+            await new Promise(resolve => setTimeout(resolve, 300));
+            return 'AbortSignal đóng request proxy; không upload hoặc persist output.';
+        }));
+
+        document.getElementById('run-ownership').addEventListener('click', () => runCase('ownership', async () => {
+            let saveCount = 0;
+            let currentChatId = 'gate-chat-a';
+            const message = {
+                mes: blocks[0].raw,
+                is_user: false,
+                send_date: 'gate-message',
+                swipe_id: 0,
+                swipes: [blocks[0].raw, blocks[1].raw],
+                swipe_info: [{ send_date: 'gate-swipe-0' }, { send_date: 'gate-swipe-1' }],
+            };
+            const context = {
+                chat: [message],
+                chatId: 'gate-chat-a',
+                getCurrentChatId: () => currentChatId,
+                saveChat: async () => {
+                    saveCount++;
+                },
+            };
+            const expectStale = async (label, mutate) => {
+                const ownership = captureMessageOwnership(context, 0);
+                mutate();
+                try {
+                    await persistOwnedGeneration(context, ownership, {
+                        jobId: `gate-stale-${Date.now()}`,
+                        state: 'ready',
+                    });
+                } catch (error) {
+                    if (error instanceof StaleMessageOwnershipError) return;
+                    throw error;
+                }
+                throw new Error(`${label}: stale ownership vẫn được persist`);
+            };
+            await expectStale('chat switch', () => {
+                currentChatId = 'gate-chat-b';
+            });
+            currentChatId = 'gate-chat-a';
+            await expectStale('swipe change', () => {
+                message.swipe_id = 1;
+                message.mes = blocks[1].raw;
+            });
+            message.swipe_id = 0;
+            message.mes = blocks[0].raw;
+            await expectStale('delete', () => {
+                context.chat.splice(0, 1);
+            });
+            if (saveCount !== 0) throw new Error(`saveChat bị gọi ${saveCount} lần cho stale job`);
+            return 'Chat switch, swipe change và delete đều fail-closed trước saveChat.';
+        }));
+
+        document.getElementById('cleanup-media').addEventListener('click', () => runCase('cleanup', async () => {
+            const refs = [...mediaRefs];
+            for (const ref of refs) {
+                const deleted = await mediaRepository.deleteIfUnreferenced(ref, []);
+                if (!deleted) throw new Error(`Không xóa được ${ref.id}`);
+            }
+            const oldUrl = refs[0]?.url;
+            mediaRefs.splice(0, mediaRefs.length);
+            syncMediaQuery();
+            if (oldUrl) {
+                const response = await fetch(oldUrl, { cache: 'no-store' });
+                if (response.ok) throw new Error('Media URL vẫn còn đọc được sau delete');
+            }
+            return `Đã xóa ${refs.length} test media không còn tham chiếu; URL cũ không còn phục vụ file.`;
+        }));
+
+        async function initialize() {
+            try {
+                const tokenResponse = await fetch('/csrf-token');
+                if (!tokenResponse.ok) throw new Error(`Không lấy được CSRF token: HTTP ${tokenResponse.status}`);
+                const tokenPayload = await tokenResponse.json();
+                const getRequestHeaders = () => ({
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': tokenPayload.token,
+                });
+                injectGetRequestHeaders(getRequestHeaders);
+                settings = createDefaultSettings();
+                workflowProfile = settings.workflows?.[settings.activeWorkflowId];
+                if (!workflowProfile?.workflow) throw new Error('Không có active workflow v46');
+                const fixtureText = await fetch('./fixtures/v45.1-img-gen-message.txt').then(response => response.text());
+                const parsed = parseImgGenBlocks(fixtureText);
+                blocks = parsed.blocks.filter(block => block.valid && block.shouldGenerate);
+                if (blocks.length !== 2) throw new Error(`Fixture chỉ parse được ${blocks.length}/2 block`);
+                const client = new ComfyUIClient('/api/sd/comfy');
+                const url = `${settings.comfyui.protocol}://${settings.comfyui.host}:${settings.comfyui.port}`;
+                const pingResponse = await fetch('/api/sd/comfy/ping', {
+                    method: 'POST',
+                    headers: getRequestHeaders(),
+                    body: JSON.stringify({ url, auth: settings.comfyui.apiKey || '' }),
+                });
+                if (!pingResponse.ok) {
+                    throw new Error(`Proxy ping ComfyUI lỗi HTTP ${pingResponse.status}: ${await pingResponse.text()}`);
+                }
+                generationService = new GenerationService({ getSettings: () => settings }, client);
+                mediaRepository = new MediaRepository({ getRequestHeaders });
+                document.getElementById('runtime').textContent =
+                    `Sẵn sàng: ${url} · workflow ${workflowProfile.name} · ${blocks.length} block v45.1`;
+                document.body.dataset.fixtureReady = 'true';
+                setBusy(false);
+                await verifyRestoredMedia();
+            } catch (error) {
+                document.getElementById('runtime').textContent = `Không sẵn sàng: ${error?.message || error}`;
+                document.body.dataset.fixtureReady = 'false';
+            }
+        }
+
+        async function verifyRestoredMedia() {
+            if (!mediaRefs.length) return;
+            const responses = await Promise.all(mediaRefs.map(ref => fetch(ref.url, { cache: 'no-store' })));
+            if (responses.every(response => response.ok)) {
+                setCase('reload', 'pass', `${responses.length} media URL vẫn đọc được sau reload fixture.`);
+            } else {
+                setCase('reload', 'fail', 'Có media URL không đọc được sau reload.');
+            }
+        }
+
+        function restoreMediaRefs() {
+            try {
+                const raw = new URLSearchParams(location.search).get('media');
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function syncMediaQuery() {
+            const url = new URL(location.href);
+            if (mediaRefs.length) {
+                url.searchParams.set('media', JSON.stringify(mediaRefs.map(ref => ({
+                    id: ref.id,
+                    url: ref.url,
+                    storage: ref.storage,
+                    format: ref.format,
+                    mimeType: ref.mimeType,
+                }))));
+            } else {
+                url.searchParams.delete('media');
+            }
+            history.replaceState(null, '', url);
+            document.getElementById('cleanup-media').disabled = busy || mediaRefs.length === 0;
+            document.body.dataset.mediaCount = String(mediaRefs.length);
+        }
+
+        initialize();
+    </script>
+</body>
+</html>

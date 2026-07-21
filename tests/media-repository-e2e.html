@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>P1-06 MediaRepository E2E</title>
+</head>
+<body>
+    <p id="status">Đang kiểm tra...</p>
+    <script type="module">
+        import { MediaRepository } from '../lib/media-repository.js';
+
+        const status = document.getElementById('status');
+        try {
+            const csrfResponse = await fetch('/csrf-token');
+            const csrf = await csrfResponse.json();
+            const repository = new MediaRepository({
+                getRequestHeaders: () => ({
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrf.token,
+                }),
+            });
+            const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+            const [media] = await repository.persistImages([pixel], {
+                folder: 'Image Helper v46 E2E',
+                filenamePrefix: 'browser_smoke',
+            });
+            const deleted = await repository.deleteIfUnreferenced(media, []);
+            document.documentElement.setAttribute('data-uploaded-url', media.url);
+            document.documentElement.setAttribute('data-media-id', media.id);
+            document.documentElement.setAttribute('data-deleted', String(deleted));
+            document.documentElement.setAttribute('data-e2e-state', 'passed');
+            status.textContent = 'MediaRepository upload/delete passed';
+        } catch (error) {
+            document.documentElement.setAttribute('data-e2e-state', 'failed');
+            status.textContent = error.message;
+            console.error('[ih46:e2e] MediaRepository failed', error);
+        }
+    </script>
+</body>
+</html>

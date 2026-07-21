@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Inline Panel Fixture</title>
+    <!-- Mock fontawesome and use the extension style -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="../../style.css">
+    <style>
+        body {
+            background-color: #0d0d12;
+            color: #e8e6f0;
+            font-family: 'Inter', sans-serif;
+            padding: 2rem;
+            margin: 0;
+        }
+        .chat-message {
+            background: #16161e;
+            border: 1px solid #2a2a3a;
+            border-radius: 8px;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            max-width: 800px;
+        }
+    </style>
+</head>
+<body data-ih46>
+    <h1>Inline Panel Test Fixture</h1>
+    
+    <div class="chat-message" id="msg-1">
+        <p>User: Create an image of a cat.</p>
+    </div>
+    
+    <div class="chat-message" id="msg-2">
+        <p>AI: Sure, here is your image:</p>
+        <div id="panel-container-2"></div>
+    </div>
+
+    <div class="chat-message" id="msg-3">
+        <p>AI: This one failed.</p>
+        <div id="panel-container-3"></div>
+    </div>
+    
+    <script type="module">
+        import { mountInlinePanel } from '../../ui/inline-panel.js';
+        import { GEN_STATE } from '../../lib/constants.js';
+        
+        const container2 = document.getElementById('panel-container-2');
+        const container3 = document.getElementById('panel-container-3');
+        
+        // Panel 1: Progress simulation
+        const panel = mountInlinePanel(container2, {
+            id: 'test-panel-1',
+            initialState: GEN_STATE.GENERATING,
+            initialCount: 1,
+            totalCount: 2,
+            onSaveAndApply: (images) => alert('Save and Apply: ' + images.length + ' images'),
+            onRetry: () => console.log('Retry clicked'),
+            onCancel: () => alert('Cancel clicked')
+        });
+
+        // Expand it initially for the fixture
+        panel.setExpanded(true);
+        
+        setTimeout(() => {
+            panel.addImage('https://picsum.photos/400/300?random=1');
+            panel.setProgress(2, 2);
+        }, 1000);
+
+        setTimeout(() => {
+            panel.addImage('https://picsum.photos/400/300?random=2');
+            panel.setState(GEN_STATE.READY);
+        }, 2000);
+        
+        // Panel 2: Error simulation
+        const panelError = mountInlinePanel(container3, {
+            id: 'test-panel-2',
+            initialState: GEN_STATE.ERROR,
+            onRetry: () => {
+                alert('Retry clicked!');
+                panelError.setState(GEN_STATE.QUEUED);
+            }
+        });
+        panelError.setExpanded(true);
+
+        window.testPanels = { panel, panelError };
+        console.log('Fixture loaded.');
+    </script>
+</body>
+</html>

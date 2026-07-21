@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Image Helper v46 — Character/LoRA fixture</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #11131a;
+            color: #f2f3f7;
+            font-family: system-ui, sans-serif;
+        }
+
+        #fixture {
+            max-width: 1500px;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+    <main id="fixture" data-ih46></main>
+    <script type="module">
+        import { EXT_SETTINGS_KEY, LORA_TRIGGER } from '../lib/constants.js';
+        import { createDefaultSettings, createLoraBinding } from '../lib/schema.js';
+        import * as store from '../lib/store.js';
+        import { CharactersPage } from '../ui/pages/characters.js';
+
+        const settings = createDefaultSettings();
+        settings.maxLoras = 1;
+        settings.characterProfiles['character:aria.png'] = {
+            displayName: 'Aria',
+            enabled: true,
+            promptLorebooks: [],
+            fixtureUnknownField: { preserved: true },
+            loraBindings: [
+                {
+                    ...createLoraBinding({
+                        loraName: 'characters/aria.safetensors',
+                        modelStrength: 0.8,
+                        clipStrength: 0.65,
+                        priority: 10,
+                    }),
+                    id: 'fixture-active',
+                    fixtureBindingField: 'preserved',
+                },
+                {
+                    ...createLoraBinding({
+                        loraName: 'characters/book-style.safetensors',
+                        triggerType: LORA_TRIGGER.LINKED_LOREBOOK,
+                        priority: 20,
+                    }),
+                    id: 'fixture-book',
+                    trigger: {
+                        type: LORA_TRIGGER.LINKED_LOREBOOK,
+                        bookId: 'Missing Book',
+                        entryUid: null,
+                    },
+                },
+            ],
+        };
+        settings.globalLoras = [{
+            ...createLoraBinding({
+                loraName: 'CHARACTERS/ARIA.ckpt',
+                priority: 50,
+            }),
+            id: 'fixture-duplicate',
+        }];
+
+        const host = {
+            extensionSettings: { [EXT_SETTINGS_KEY]: settings },
+            saveSettingsDebounced: () => {},
+            characterId: 0,
+            characters: [{
+                name: 'Aria',
+                avatar: 'aria.png',
+                data: { extensions: { world: 'Aria Lore' } },
+            }],
+            loadWorldInfo: async () => ({
+                name: 'Aria Lore',
+                entries: {
+                    12: { uid: 12, content: 'Fixture entry' },
+                },
+            }),
+        };
+        store.initStore(host);
+
+        const offline = new URLSearchParams(location.search).has('offline');
+        const connectionSnapshot = offline
+            ? { status: 'unknown', capabilities: null, error: null }
+            : {
+                status: 'ready',
+                capabilities: {
+                    loras: [
+                        'characters/aria.safetensors',
+                        'styles/cinematic-light.safetensors',
+                        'outfits/modern-school.safetensors',
+                    ],
+                },
+                error: null,
+            };
+        const connectionSession = {
+            syncSettings: () => connectionSnapshot,
+            subscribe: listener => {
+                listener(connectionSnapshot);
+                return () => {};
+            },
+            connect: async () => connectionSnapshot,
+            getSnapshot: () => connectionSnapshot,
+        };
+
+        const page = await CharactersPage.render({
+            store,
+            shell: { setDirty: () => {} },
+            hostAdapter: host,
+            connectionSession,
+        });
+        document.getElementById('fixture').appendChild(page);
+        document.body.dataset.fixtureReady = 'true';
+    </script>
+</body>
+</html>

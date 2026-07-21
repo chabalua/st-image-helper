@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Image Helper v46 — v45 migration fixture</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #11131a;
+            color: #f2f3f7;
+            font-family: system-ui, sans-serif;
+        }
+
+        #fixture {
+            max-width: 1180px;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+    <main id="fixture" data-ih46></main>
+    <output id="fixture-state" hidden></output>
+    <script type="module">
+        import { EXT_SETTINGS_KEY } from '../lib/constants.js';
+        import { createDefaultSettings } from '../lib/schema.js';
+        import * as store from '../lib/store.js';
+        import { AdvancedPage } from '../ui/pages/advanced.js';
+
+        const current = createDefaultSettings();
+        current.promptInjection.globalPrefix = 'Fixture before migration';
+        current.llm.apiKey = 'fixture-v46-secret';
+        const v45Config = {
+            enabled: true,
+            autoSendGenRequest: true,
+            startTag: '[IMG_GEN]',
+            endTag: '[/IMG_GEN]',
+            globalPrefix: 'Fixture v45 prefix',
+            globalSuffix: '',
+            globalNegative: 'Fixture negative',
+            promptPresets: {
+                Default: {
+                    prefix: 'Fixture preset',
+                    suffix: '',
+                    negative: 'Fixture negative',
+                },
+            },
+            activePreset: 'Default',
+            selectedTemplate: 'Fixture Template',
+            customTemplates: {
+                'Fixture Template': 'Fixture engine prompt',
+            },
+            independentApiEnabled: true,
+            independentApiHistoryCount: 4,
+            generateIntervalSeconds: 1,
+            retryCount: 2,
+            retryDelaySeconds: 1,
+            timeoutSeconds: 60,
+            sequentialGeneration: true,
+            streamingGeneration: true,
+            llmConfig: {
+                baseUrl: 'https://fixture.invalid/v1',
+                apiKey: 'fixture-v45-secret',
+                model: 'fixture-model',
+                maxTokens: 4096,
+                temperature: 0.7,
+                topP: 1,
+            },
+            worldbookSelections: {
+                Aria: {
+                    'Aria Lore': ['1'],
+                },
+            },
+            characters: [],
+            imageModelConfig: { activeModel: '', configs: {} },
+            videoModelConfig: { activeModel: '', configs: {} },
+        };
+
+        const state = document.getElementById('fixture-state');
+        const host = {
+            extensionSettings: {
+                [EXT_SETTINGS_KEY]: current,
+                tavern_helper: {
+                    script: {
+                        scripts: [
+                            {
+                                id: 'fixture-updater',
+                                name: '生图助手-自动从url更新',
+                                enabled: false,
+                                data: { config: { ...v45Config, enabled: false } },
+                            },
+                            {
+                                id: 'fixture-v45',
+                                name: 'Trợ lý tạo ảnh - v45.1 (Tiếng Việt)',
+                                enabled: true,
+                                data: { config: v45Config },
+                            },
+                        ],
+                    },
+                },
+            },
+            characters: [{
+                name: 'Aria',
+                avatar: 'aria.png',
+            }],
+            saveSettings: async () => {
+                const live = host.extensionSettings[EXT_SETTINGS_KEY];
+                const backup = live.migration?.v45Backups?.at(-1);
+                state.dataset.saveCount = String(Number(state.dataset.saveCount || 0) + 1);
+                state.dataset.prefix = live.promptInjection.globalPrefix;
+                state.dataset.secret = live.llm.apiKey;
+                state.dataset.backupHasSecret = String(
+                    JSON.stringify(backup || {}).includes('fixture-v46-secret')
+                    || JSON.stringify(backup || {}).includes('fixture-v45-secret'),
+                );
+            },
+            loadWorldInfo: async () => null,
+        };
+        store.initStore(host);
+
+        const page = await AdvancedPage.render({
+            store,
+            shell: { setDirty: () => {} },
+            hostAdapter: host,
+        });
+        document.getElementById('fixture').appendChild(page);
+        document.body.dataset.fixtureReady = 'true';
+    </script>
+</body>
+</html>

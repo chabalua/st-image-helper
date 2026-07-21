@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>E2E Test</title>
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { margin: 0; background: #0d0d12; color: #e8e6f0; font-family: sans-serif; }
+        .mes { border: 1px solid #2a2a3a; padding: 16px; margin: 16px; background: #16161e; }
+    </style>
+</head>
+<body>
+    <div id="chat-container">
+        <div class="mes" mesid="test-msg-1">
+            <div class="mes_text">This is a test message.</div>
+        </div>
+        <div class="mes" mesid="test-msg-2">
+            <div class="mes_text">This prompt is ready but has not generated an image.</div>
+        </div>
+        <div class="mes" mesid="test-msg-3">
+            <div class="mes_text">Two-image gallery fixture.</div>
+        </div>
+        <div class="mes" mesid="test-msg-4">
+            <div class="mes_text">Single-image gallery fixture.</div>
+        </div>
+        <div class="mes" mesid="test-msg-5">
+            <div class="mes_text">Streaming progress fixture.</div>
+        </div>
+    </div>
+    <script type="module">
+        import { createSettingsUI } from '../ui/app-shell.js';
+        import { mountInlinePanel } from '../ui/inline-panel.js';
+        import { GEN_STATE } from '../lib/constants.js';
+
+        const galleryImages = [
+            ['#6d5dfc', 'Portrait 1', 640, 960],
+            ['#18a999', 'Landscape 2', 1080, 640],
+            ['#d05b78', 'Portrait 3', 640, 960],
+            ['#d99438', 'Square 4', 800, 800],
+            ['#4978d0', 'Landscape 5', 1080, 640],
+        ].map(([color, label, width, height]) => {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="${color}"/><circle cx="${width * 0.5}" cy="${height * 0.42}" r="${Math.min(width, height) * 0.22}" fill="rgba(255,255,255,.18)"/><text x="50%" y="82%" fill="white" font-family="sans-serif" font-size="48" text-anchor="middle">${label}</text></svg>`;
+            return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+        });
+
+        // 1. Settings UI
+        window.openSettings = async () => {
+            const shell = await createSettingsUI({});
+            // Navigate to different routes to ensure they work
+            shell.router.navigate('overview', { shell, store: {} });
+        };
+        
+        // 2. Inline Panel
+        window.openInlinePanel = () => {
+            const container = document.querySelector('.mes[mesid="test-msg-1"]');
+            const panel = mountInlinePanel(container, {
+                id: 'test-gen-1',
+                initialState: GEN_STATE.READY,
+                images: galleryImages,
+                prompt: 'A cinematic rainy window scene written in natural language.',
+                initialExpanded: true,
+                initialCount: 1,
+                totalCount: 1,
+                onGenerate: () => document.body.dataset.action = 'generate',
+                onEditPrompt: () => document.body.dataset.action = 'edit',
+                onCopyPrompt: () => document.body.dataset.action = 'copy',
+                onActiveImageChange: ({ index }) => document.body.dataset.activeIndex = String(index),
+                onDeleteActiveImage: ({ index }) => document.body.dataset.action = `delete-image-${index}`,
+                onDeleteAllImages: () => document.body.dataset.action = 'delete-all-images',
+                onDeleteBlock: () => document.body.dataset.action = 'delete-block',
+                onRetry: () => {},
+                onCancel: () => {},
+            });
+            panel.setExpanded(true);
+
+            mountInlinePanel(document.querySelector('.mes[mesid="test-msg-2"]'), {
+                id: 'test-gen-idle',
+                initialState: GEN_STATE.IDLE,
+                prompt: 'A complete natural-language image prompt without required labels.',
+                initialExpanded: true,
+                onGenerate: () => document.body.dataset.action = 'generate-idle',
+                onEditPrompt: () => document.body.dataset.action = 'edit-idle',
+                onCopyPrompt: () => document.body.dataset.action = 'copy-idle',
+                onDeleteBlock: () => document.body.dataset.action = 'delete-block-idle',
+            });
+
+            mountInlinePanel(document.querySelector('.mes[mesid="test-msg-3"]'), {
+                id: 'test-gen-two',
+                initialState: GEN_STATE.READY,
+                images: galleryImages.slice(0, 2),
+                initialActiveIndex: 99,
+                prompt: 'Two-image fixture prompt.',
+                initialExpanded: true,
+            });
+
+            mountInlinePanel(document.querySelector('.mes[mesid="test-msg-4"]'), {
+                id: 'test-gen-one',
+                initialState: GEN_STATE.READY,
+                images: galleryImages.slice(0, 1),
+                initialActiveIndex: 3,
+                prompt: 'Single-image fixture prompt.',
+                initialExpanded: true,
+            });
+
+            const progressPanel = mountInlinePanel(document.querySelector('.mes[mesid="test-msg-5"]'), {
+                id: 'test-gen-progress',
+                initialState: GEN_STATE.GENERATING,
+                initialPercent: 35,
+                prompt: 'Progress telemetry fixture prompt.',
+                initialExpanded: true,
+                onCancel: () => document.body.dataset.action = 'cancel-progress',
+            });
+            progressPanel.setProgress(7, 20, {
+                percent: 35,
+                stage: 'sampling',
+                node: '12',
+                nodeType: 'KSampler',
+            });
+        };
+
+        window.openInlinePanel();
+        document.documentElement.setAttribute('data-fixture-ready', 'true');
+    </script>
+</body>
+</html>

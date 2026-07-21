@@ -1,0 +1,19 @@
+Mưa nhẹ phủ lên khu vườn, cô gái dừng dưới mái hiên.
+
+[IMG_GEN]
+masterpiece, best quality, 1girl, solo, long black hair, blue eyes, white ao dai, standing under wooden veranda, rainy garden, soft light
+[/IMG_GEN]
+
+Cô nâng chiếc đèn lồng và tiếp tục bước đi.
+
+[IMG_GEN]
+seed=12345
+width=768
+height=1024
+steps=12
+cfg=3.5
+sampler=euler
+scheduler=simple
+negative="worst quality, blurry, text",
+positive=masterpiece, best quality, 1girl, solo, holding paper lantern, warm lantern light, rain bokeh
+[/IMG_GEN]

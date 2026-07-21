@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>P1-05 Paragraph Binder Fixture</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        content { display: block; padding: 16px; border: 2px solid #ff62b0; border-radius: 16px; }
+        .fixture-status { margin-top: 12px; padding: 20px; border: 1px solid #555; }
+    </style>
+</head>
+<body>
+    <div id="chat">
+        <div class="mes" mesid="0">
+            <div class="mes_text">
+                <p>Đoạn một.</p>
+                <p>Đoạn hai.</p>
+                <p>Đoạn ba.</p>
+            </div>
+        </div>
+        <div class="mes" mesid="1">
+            <div class="mes_text">
+                <content>
+                    <p>Dì nằm xuống sofa.</p>
+                    <p>Huy đặt tay lên vai dì.</p>
+                    <p>Dì khẽ thả lỏng người.</p>
+                </content>
+                <div class="fixture-status">Khối trạng thái nằm ngoài content.</div>
+            </div>
+        </div>
+    </div>
+    <script type="module">
+        import { setupMessageObserver } from '../ui/components/inline-image-panel.js';
+        import { parseImgGenBlocks } from '../lib/img-gen-parser.js';
+
+        const contentSource = `<content>
+
+Dì nằm xuống sofa.
+
+[IMG_GEN]
+first prompt
+[/IMG_GEN]
+
+Huy đặt tay lên vai dì.
+
+[IMG_GEN]
+second prompt
+[/IMG_GEN]
+
+Dì khẽ thả lỏng người.
+
+</content>
+
+<meow_FM>Khối trạng thái nằm ngoài content.</meow_FM>`;
+        const contentBlocks = parseImgGenBlocks(contentSource).blocks;
+
+        const context = {
+            chat: [{
+                mes: 'Đoạn một.\n\nĐoạn hai.\n\nĐoạn ba.',
+                send_date: 'fixture-message',
+                swipe_id: 0,
+                extra: {
+                    ih46_generations: [
+                        {
+                            jobId: 'job-a',
+                            bindingId: 'block-a',
+                            blockId: 'block-a',
+                            afterParagraph: 1,
+                            insertionIndex: 0,
+                            state: 'ready',
+                            media: [{
+                                id: 'media-a',
+                                type: 'image',
+                                url: 'artifacts/inline-panel.png',
+                                storage: 'sillytavern',
+                            }],
+                        },
+                        {
+                            jobId: 'job-b',
+                            bindingId: 'block-b',
+                            blockId: 'block-b',
+                            afterParagraph: 2,
+                            insertionIndex: 0,
+                            state: 'queued',
+                            images: [],
+                        },
+                        {
+                            jobId: 'job-c',
+                            bindingId: 'block-c',
+                            blockId: 'block-c',
+                            afterParagraph: 2,
+                            insertionIndex: 1,
+                            state: 'error',
+                            images: [],
+                        },
+                    ],
+                },
+            }, {
+                mes: contentSource,
+                send_date: 'fixture-content-message',
+                swipe_id: 0,
+                extra: {
+                    ih46_generations: contentBlocks.map((block, index) => ({
+                        bindingId: block.blockId,
+                        blockId: block.blockId,
+                        state: 'idle',
+                        rawPrompt: block.prompt,
+                        insertionIndex: index,
+                    })),
+                },
+            }],
+            getCurrentChatId: () => 'fixture-chat',
+        };
+
+        setupMessageObserver(context);
+        document.documentElement.setAttribute('data-fixture-ready', 'true');
+    </script>
+</body>
+</html>

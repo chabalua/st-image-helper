@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Image Helper v46 — Lorebook context fixture</title>
+    <link rel="stylesheet" href="../style.css">
+    <style>
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #11131a;
+            color: #f2f3f7;
+            font-family: system-ui, sans-serif;
+        }
+
+        #fixture {
+            max-width: 1180px;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+    <main id="fixture" data-ih46></main>
+    <script type="module">
+        import { EXT_SETTINGS_KEY } from '../lib/constants.js';
+        import { createDefaultSettings } from '../lib/schema.js';
+        import * as store from '../lib/store.js';
+        import { PromptPage } from '../ui/pages/prompt.js';
+
+        const settings = createDefaultSettings();
+        const presetMode = new URLSearchParams(location.search).has('preset');
+        settings.promptInjection.enabled = true;
+        settings.promptInjection.enginePrompt = 'Compile one image prompt without adding Positive or Negative labels.';
+        settings.promptInjection.authoringMode = presetMode ? 'preset' : 'general';
+        if (presetMode) {
+            settings.promptInjection.preset = {
+                name: 'Fixture SillyTavern preset',
+                sourceFormat: 'sillytavern-openai',
+                vendorFixtureField: { preserved: true },
+                blocks: [
+                    {
+                        id: 'system-fixture',
+                        name: 'Quy tắc hình ảnh',
+                        role: 'system',
+                        enabled: true,
+                        content: 'Return one raw image prompt.',
+                    },
+                    {
+                        id: 'disabled-fixture',
+                        name: 'Block đang tắt',
+                        role: 'assistant',
+                        enabled: false,
+                        content: 'This must not appear in preview.',
+                    },
+                    {
+                        id: 'lorebook-fixture',
+                        name: 'Lorebook động',
+                        role: 'system',
+                        enabled: true,
+                        slot: 'lorebook',
+                        content: '',
+                    },
+                    {
+                        id: 'history-fixture',
+                        name: 'Lịch sử động',
+                        role: 'user',
+                        enabled: true,
+                        slot: 'chat-history',
+                        content: '',
+                    },
+                    {
+                        id: 'scene-fixture',
+                        name: 'Cảnh mới nhất',
+                        role: 'user',
+                        enabled: true,
+                        slot: 'latest-scene',
+                        content: '',
+                    },
+                ],
+            };
+        }
+        settings.lorebooks.global = ['Global Book', 'Shared Book', 'Broken Book'];
+        settings.characterProfiles['character:aria.png'] = {
+            displayName: 'Aria',
+            enabled: true,
+            promptLorebooks: ['Profile Book', 'Shared Book'],
+            fixtureUnknownField: { preserved: true },
+            loraBindings: [],
+        };
+
+        const books = {
+            'Global Book': {
+                entries: {
+                    1: {
+                        uid: 1,
+                        constant: true,
+                        order: 100,
+                        content: 'Global constant context',
+                    },
+                    2: {
+                        uid: 2,
+                        key: ['moonlit'],
+                        order: 80,
+                        content: 'Moonlit scene context',
+                    },
+                    3: {
+                        uid: 3,
+                        disable: true,
+                        constant: true,
+                        order: 200,
+                        content: 'Disabled private context',
+                    },
+                },
+            },
+            'Shared Book': {
+                entries: {
+                    4: {
+                        uid: 4,
+                        constant: true,
+                        order: 70,
+                        content: 'Shared context loaded once',
+                    },
+                },
+            },
+            'Character Book': {
+                entries: {
+                    5: {
+                        uid: 5,
+                        constant: true,
+                        order: 60,
+                        content: 'Character card context',
+                    },
+                },
+            },
+            'Profile Book': {
+                entries: {
+                    6: {
+                        uid: 6,
+                        key: ['Aria'],
+                        order: 50,
+                        content: 'Profile-specific context',
+                    },
+                    7: {
+                        uid: 7,
+                        key: [],
+                        order: 40,
+                        content: 'No-key context',
+                    },
+                },
+            },
+        };
+
+        const host = {
+            extensionSettings: { [EXT_SETTINGS_KEY]: settings },
+            saveSettingsDebounced: () => {},
+            characterId: 0,
+            characters: [{
+                name: 'Aria',
+                avatar: 'aria.png',
+                data: {
+                    extensions: {
+                        world: 'Character Book',
+                    },
+                },
+            }],
+            chat: [{
+                name: 'Aria',
+                is_user: false,
+                mes: 'Aria walks beneath a moonlit sky.',
+            }],
+            worldNames: Object.keys(books),
+            loadWorldInfo: async name => {
+                if (name === 'Broken Book') {
+                    throw new Error('Fixture load failure');
+                }
+                return books[name] || null;
+            },
+        };
+        store.initStore(host);
+
+        const fixture = document.getElementById('fixture');
+        const shell = {
+            setDirty: () => {},
+            router: { navigate: async () => mountPage() },
+        };
+        async function mountPage() {
+            const page = await PromptPage.render({ store, shell, hostAdapter: host });
+            fixture.replaceChildren(page);
+        }
+        await mountPage();
+        document.body.dataset.fixtureReady = 'true';
+    </script>
+</body>
+</html>

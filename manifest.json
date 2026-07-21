@@ -1,0 +1,13 @@
+{
+  "display_name": "Image Helper Beta",
+  "loading_order": 200,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "TrongHuy",
+  "version": "46.0.0",
+  "homePage": "",
+  "auto_update": false,
+  "manifest_version": 3
+}

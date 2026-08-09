@@ -15,3 +15,14 @@ data/
 backups/
 settings.json
 *.zip
+
+# Local project ledgers, audits, and planning reports
+/AUDIT_*.md
+/DECISIONS.md
+/G*_*.md
+/KE_HOACH_*.md
+/NEXT_TASKS.md
+/PRODUCT_GOAL.md
+/PROJECT_STATE.md
+/V46_COMPLETION_ROADMAP.md
+/bao_cao_*.md

@@ -18,6 +18,7 @@ import {
     fitWorkflowZoom,
     zoomWorkflowAroundPoint,
 } from '../lib/workflow-viewport.js';
+import { createDialogFocusManager } from './dialog-focus.js';
 
 const NODE_WIDTH = 250;
 const NODE_HEIGHT = 108;
@@ -27,6 +28,7 @@ export const WORKFLOW_EDITOR_ROOT_ATTRIBUTES = Object.freeze({
     className: 'ih46-workflow-editor-overlay',
     role: 'dialog',
     'aria-modal': 'true',
+    'aria-labelledby': 'ih46-workflow-editor-title',
     'data-ih46': 'true',
 });
 
@@ -50,6 +52,7 @@ export function openWorkflowEditor({ profile, onSave }) {
     const rawPanel = el('div', { className: 'ih46-workflow-editor-raw', hidden: true });
     const rawTextarea = el('textarea', { className: 'ih46-workflow-editor-json', spellcheck: 'false' });
     rawTextarea.value = JSON.stringify(workflow, null, 2);
+    let dialogFocus = null;
 
     stage.append(edgeSvg, nodeLayer);
     surface.appendChild(stage);
@@ -60,10 +63,11 @@ export function openWorkflowEditor({ profile, onSave }) {
     const close = () => {
         document.removeEventListener('keydown', onKeyDown);
         overlay.remove();
+        dialogFocus?.deactivate();
+        dialogFocus = null;
     };
 
     const onKeyDown = event => {
-        if (event.key === 'Escape') close();
         if (event.target?.closest?.('input, textarea, select')) return;
         if (event.key === '+' || event.key === '=') setZoom(zoom * 1.2);
         if (event.key === '-') setZoom(zoom / 1.2);
@@ -453,7 +457,7 @@ export function openWorkflowEditor({ profile, onSave }) {
 
     const header = el('header', { className: 'ih46-workflow-editor-header' },
         el('div', null,
-            el('h2', null, profile?.name || 'Workflow'),
+            el('h2', { id: 'ih46-workflow-editor-title' }, profile?.name || 'Workflow'),
             stats,
         ),
         el('div', { className: 'ih46-workflow-editor-toolbar' },
@@ -486,6 +490,11 @@ export function openWorkflowEditor({ profile, onSave }) {
 
     overlay.append(header, rawPanel, workspace);
     document.body.appendChild(overlay);
+    dialogFocus = createDialogFocusManager(overlay, {
+        onEscape: close,
+        initialFocus: () => cancelButton,
+    });
+    dialogFocus.activate();
     document.addEventListener('keydown', onKeyDown);
     renderAll();
     return { close, fitGraph, setZoom };

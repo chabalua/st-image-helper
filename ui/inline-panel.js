@@ -1,4 +1,4 @@
-import { el, icon, button, clearChildren, spinner, progressBar } from './dom-helpers.js';
+import { el, button, clearChildren, spinner, progressBar } from './dom-helpers.js';
 import { GEN_STATE, PANEL_CLASS, PANEL_ATTR, PANEL_RENDER_KEY_ATTR } from '../lib/constants.js';
 import { moveGalleryIndex, normalizeGalleryIndex } from '../lib/inline-gallery-state.js';
 
@@ -91,6 +91,8 @@ export class InlinePanel {
     setExpanded(isExpanded) {
         this.expanded = Boolean(isExpanded);
         this.element.setAttribute('aria-expanded', String(this.expanded));
+        this.header.setAttribute('aria-expanded', String(this.expanded));
+        this.updateDOM();
     }
 
     setActiveIndex(index, options = {}) {
@@ -123,18 +125,27 @@ export class InlinePanel {
     }
 
     render() {
-        this.chevron = icon('fa-chevron-right', 'fa-solid');
-        this.chevron.classList.add('ih46-chevron');
-
-        this.titleEl = el('span', { className: 'ih46-gen-panel-title' }, 'Tạo ảnh');
+        // Collapsed header (always visible, compact)
+        this.thumbnailPreview = el('img', {
+            className: 'ih46-panel-thumb',
+            src: '',
+            alt: '',
+            style: 'display:none',
+        });
+        this.statusIcon = el('span', { className: 'ih46-panel-status-dot' });
         this.statusTextEl = el('span', { className: 'ih46-gen-panel-status' });
+        this.expandIcon = el('span', { className: 'ih46-panel-expand-icon' });
+
         this.header = el('div', {
             className: 'ih46-gen-panel-header',
             role: 'button',
             tabIndex: 0,
+            'aria-expanded': String(this.expanded),
         },
-        el('div', { className: 'ih46-flex-center ih46-gap-2' }, this.chevron, this.titleEl),
+        this.thumbnailPreview,
+        this.statusIcon,
         this.statusTextEl,
+        this.expandIcon,
         );
 
         this.header.addEventListener('click', () => this.setExpanded(!this.expanded));
@@ -145,13 +156,17 @@ export class InlinePanel {
             }
         });
 
-        this.imagesContainer = el('div', { className: 'ih46-gen-panel-images' });
+        // Body (visible only when expanded)
+        this.mainImageContainer = el('div', { className: 'ih46-panel-main-image' });
+        this.galleryStrip = el('div', { className: 'ih46-gallery-strip' });
         this.actionsContainer = el('div', { className: 'ih46-gen-panel-actions' });
         this.promptContainer = el('div', { className: 'ih46-gen-panel-prompt' });
+
         this.body = el(
             'div',
             { className: 'ih46-gen-panel-body' },
-            this.imagesContainer,
+            this.mainImageContainer,
+            this.galleryStrip,
             this.actionsContainer,
             this.promptContainer,
         );
@@ -174,16 +189,27 @@ export class InlinePanel {
 
     renderStatus() {
         let status = '';
+        let dotVisible = true;
         switch (this.state) {
             case GEN_STATE.QUEUED: status = 'Đang chờ...'; break;
             case GEN_STATE.GENERATING: status = `Đang tạo · ${Math.round(this.percent)}%`; break;
-            case GEN_STATE.DOWNLOADING: status = 'Đang lưu ảnh · 100%'; break;
+            case GEN_STATE.DOWNLOADING: status = 'Đang lưu ảnh'; break;
             case GEN_STATE.READY: status = `Hoàn tất (${this.images.length})`; break;
             case GEN_STATE.ERROR: status = 'Lỗi'; break;
             case GEN_STATE.CANCELLED: status = 'Đã hủy'; break;
-            default: status = 'Sẵn sàng'; break;
+            default: status = 'Sẵn sàng'; dotVisible = false; break;
         }
+        this.statusIcon.style.display = dotVisible ? '' : 'none';
         this.statusTextEl.textContent = status;
+        this.expandIcon.textContent = '';
+
+        // Update thumbnail preview in collapsed header
+        if (this.images.length > 0 && this.images[this.activeIndex]) {
+            this.thumbnailPreview.src = this.images[this.activeIndex];
+            this.thumbnailPreview.style.display = '';
+        } else {
+            this.thumbnailPreview.style.display = 'none';
+        }
     }
 
     renderPrompt() {
@@ -203,17 +229,70 @@ export class InlinePanel {
     }
 
     renderImages() {
-        clearChildren(this.imagesContainer);
+        clearChildren(this.mainImageContainer);
+        clearChildren(this.galleryStrip);
         this.galleryStage = null;
         this.activeIndex = normalizeGalleryIndex(this.activeIndex, this.images.length);
 
         if (this.images.length > 0) {
-            this.imagesContainer.appendChild(this.createGallery());
+            // Main large image
+            const activeUrl = this.images[this.activeIndex];
+            const mainImg = el('img', {
+                src: activeUrl,
+                alt: `Ảnh đã tạo ${this.activeIndex + 1} trên ${this.images.length}`,
+                className: 'ih46-main-image',
+                loading: 'lazy',
+            });
+            const openBtn = el('button', {
+                className: 'ih46-main-image-btn',
+                type: 'button',
+                'aria-label': 'Mở ảnh toàn màn hình',
+            }, mainImg);
+            openBtn.addEventListener('click', () => this.openLightbox());
+            openBtn.addEventListener('keydown', event => this.handleGalleryKeydown(event));
+            this.galleryStage = openBtn;
+            this.mainImageContainer.appendChild(openBtn);
+
+            // Horizontal thumbnail strip
+            this.images.forEach((url, index) => {
+                const thumb = el('button', {
+                    className: `ih46-strip-thumb${index === this.activeIndex ? ' active' : ''}`,
+                    type: 'button',
+                    'aria-label': `Chọn ảnh ${index + 1}`,
+                }, el('img', { src: url, alt: '', loading: 'lazy' }));
+                thumb.addEventListener('click', () => this.setActiveIndex(index));
+                this.galleryStrip.appendChild(thumb);
+            });
+
+            // Counter + nav
+            if (this.images.length > 1) {
+                const prevBtn = el('button', {
+                    className: 'ih46-strip-nav ih46-strip-prev',
+                    type: 'button',
+                    'aria-label': 'Ảnh trước',
+                    disabled: this.activeIndex === 0,
+                }, '◀');
+                prevBtn.addEventListener('click', () => this.moveActiveImage(-1, { focusGallery: true }));
+                const nextBtn = el('button', {
+                    className: 'ih46-strip-nav ih46-strip-next',
+                    type: 'button',
+                    'aria-label': 'Ảnh tiếp theo',
+                    disabled: this.activeIndex >= this.images.length - 1,
+                }, '▶');
+                nextBtn.addEventListener('click', () => this.moveActiveImage(1, { focusGallery: true }));
+                const counter = el('span', { className: 'ih46-strip-counter' }, `${this.activeIndex + 1}/${this.images.length}`);
+                this.galleryStrip.appendChild(el('div', { className: 'ih46-strip-controls' }, prevBtn, counter, nextBtn));
+            }
+
+            // Swipe support
+            this.mainImageContainer.addEventListener('touchstart', event => this.handleTouchStart(event), { passive: true });
+            this.mainImageContainer.addEventListener('touchend', event => this.handleTouchEnd(event), { passive: true });
+
         } else if (this.state === GEN_STATE.GENERATING || this.state === GEN_STATE.DOWNLOADING) {
             const percent = this.state === GEN_STATE.DOWNLOADING ? 100 : this.percent;
             const meter = progressBar(percent);
             const detail = describeProgress(this.progressStage, this.progressNodeType, this.progressNode);
-            this.imagesContainer.appendChild(el('div', {
+            this.mainImageContainer.appendChild(el('div', {
                 className: 'ih46-gen-panel-loading',
                 role: 'status',
                 'aria-live': 'polite',
@@ -225,74 +304,10 @@ export class InlinePanel {
             meter.container,
             ));
         } else if (this.state === GEN_STATE.ERROR) {
-            this.imagesContainer.appendChild(el('div', { className: 'ih46-text-error' }, 'Không thể tạo ảnh.'));
+            this.mainImageContainer.appendChild(el('div', { className: 'ih46-text-error' }, 'Không thể tạo ảnh.'));
         } else {
-            this.imagesContainer.appendChild(el('div', { className: 'ih46-text-muted' }, 'Chưa có ảnh.'));
+            this.mainImageContainer.appendChild(el('div', { className: 'ih46-text-muted' }, 'Chưa có ảnh.'));
         }
-    }
-
-    createGallery() {
-        const total = this.images.length;
-        const activeUrl = this.images[this.activeIndex];
-        const image = el('img', {
-            src: activeUrl,
-            alt: `Ảnh đã tạo ${this.activeIndex + 1} trên ${total}`,
-            loading: 'lazy',
-        });
-        const openButton = el('button', {
-            className: 'ih46-gallery-open',
-            type: 'button',
-            'aria-label': `Mở ảnh ${this.activeIndex + 1} toàn màn hình`,
-        }, image);
-        openButton.addEventListener('click', () => this.openLightbox());
-
-        const previousButton = button('Ảnh trước', () => this.moveActiveImage(-1, { focusGallery: true }), 'secondary', {
-            icon: 'fa-chevron-left',
-            iconOnly: true,
-            ariaLabel: 'Ảnh trước',
-            disabled: this.activeIndex === 0,
-            className: 'ih46-gallery-nav ih46-gallery-nav-prev',
-        });
-        const nextButton = button('Ảnh tiếp theo', () => this.moveActiveImage(1, { focusGallery: true }), 'secondary', {
-            icon: 'fa-chevron-right',
-            iconOnly: true,
-            ariaLabel: 'Ảnh tiếp theo',
-            disabled: this.activeIndex === total - 1,
-            className: 'ih46-gallery-nav ih46-gallery-nav-next',
-        });
-        const counter = el('span', {
-            className: 'ih46-gallery-counter',
-            'aria-live': 'polite',
-        }, `${this.activeIndex + 1} / ${total}`);
-
-        this.galleryStage = el('div', {
-            className: 'ih46-gallery-stage',
-            tabIndex: 0,
-            role: 'group',
-            'aria-label': `Bộ ảnh gồm ${total} ảnh`,
-        }, openButton, previousButton, nextButton, counter);
-        this.galleryStage.addEventListener('keydown', event => this.handleGalleryKeydown(event));
-        this.galleryStage.addEventListener('touchstart', event => this.handleTouchStart(event), { passive: true });
-        this.galleryStage.addEventListener('touchend', event => this.handleTouchEnd(event), { passive: true });
-
-        const thumbnails = el('div', {
-            className: 'ih46-gallery-thumbnails',
-            role: 'list',
-            'aria-label': 'Ảnh thu nhỏ',
-        });
-        this.images.forEach((url, index) => {
-            const thumbnail = el('button', {
-                className: `ih46-gallery-thumbnail${index === this.activeIndex ? ' ih46-active' : ''}`,
-                type: 'button',
-                role: 'listitem',
-                'aria-label': `Chọn ảnh ${index + 1}`,
-                'aria-current': index === this.activeIndex ? 'true' : 'false',
-            }, el('img', { src: url, alt: '', loading: 'lazy' }));
-            thumbnail.addEventListener('click', () => this.setActiveIndex(index));
-            thumbnails.appendChild(thumbnail);
-        });
-
-        return el('div', { className: 'ih46-gallery' }, this.galleryStage, total > 1 ? thumbnails : null);
     }
 
     handleGalleryKeydown(event) {

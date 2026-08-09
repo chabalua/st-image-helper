@@ -3,6 +3,8 @@ export class Router {
         this.container = container;
         this.routes = new Map();
         this.currentRoute = null;
+        this.currentRouteId = null;
+        this.scrollPositions = new Map();
         this.onNavigate = onNavigate;
     }
 
@@ -14,6 +16,10 @@ export class Router {
         if (!this.routes.has(id)) {
             console.error(`Route not found: ${id}`);
             return;
+        }
+
+        if (this.currentRouteId) {
+            this.scrollPositions.set(this.currentRouteId, Number(this.container.scrollTop) || 0);
         }
 
         if (this.currentRoute && this.currentRoute.unmount) {
@@ -30,6 +36,8 @@ export class Router {
         this.container.appendChild(element);
 
         this.currentRoute = page;
+        this.currentRouteId = id;
+        this.container.scrollTop = this.scrollPositions.get(id) || 0;
         if (this.onNavigate) {
             this.onNavigate(id);
         }
@@ -40,5 +48,7 @@ export class Router {
             this.currentRoute.unmount();
         }
         this.currentRoute = null;
+        this.currentRouteId = null;
+        this.scrollPositions.clear();
     }
 }

@@ -36,6 +36,8 @@ import {
     getLinkedLorebookNames,
 } from '../../lib/lorebook-adapter.js';
 import { resolveLorebookContext } from '../../lib/lorebook-context-resolver.js';
+import { resolveSceneCharacterMemoryContext as resolveCharacterMemoryContext } from '../../lib/character-memory-context.js';
+import { resolveSceneCharacters } from '../../lib/scene-character-resolver.js';
 import {
     patchCharacterProfile,
     prepareCharacterProfile,
@@ -60,6 +62,8 @@ const SLOT_OPTIONS = [
     { value: PROMPT_CONTEXT_SLOT.LATEST_SCENE, label: 'Cảnh mới nhất' },
 ];
 
+let activePromptTab = 'authoring';
+
 export const PromptPage = {
     render: async context => {
         const { store, shell, hostAdapter: host } = context;
@@ -68,6 +72,11 @@ export const PromptPage = {
         const mode = prompt.authoringMode === PROMPT_AUTHORING_MODE.PRESET
             ? PROMPT_AUTHORING_MODE.PRESET
             : PROMPT_AUTHORING_MODE.GENERAL;
+        const characterMemoryContext = resolveCharacterMemoryContext({
+            settings,
+            context: host,
+            mesId: currentMessageIndex(host),
+        });
         const rerender = () => shell.router.navigate('prompt', context);
         const updateSection = (section, patch, shouldRerender = false) => {
             store.updateSettings({ [section]: patch });
@@ -78,11 +87,11 @@ export const PromptPage = {
             updateSection('promptInjection', patch, shouldRerender);
         };
 
-        const title = el('h2', { className: 'ih46-page-title' }, 'LLM tạo prompt');
+        const title = el('h2', { className: 'ih46-page-title' }, 'AI tạo mô tả ảnh');
         const desc = el(
             'p',
             { className: 'ih46-page-desc' },
-            'Soạn chỉ dẫn bằng một Prompt tổng hoặc một Preset message có thứ tự; xem chính xác request trước khi gọi LLM.',
+            'Soạn hướng dẫn, chọn nguồn dữ liệu và kiểm tra nội dung trước khi gửi cho AI.',
         );
         const enabledToggle = toggle(
             prompt.enabled,
@@ -90,7 +99,7 @@ export const PromptPage = {
             'Bật LLM tạo prompt độc lập',
         );
         const modeCard = card(
-            '1. Cách soạn prompt',
+            'Cách soạn mô tả',
             formGroup(null, enabledToggle, {
                 hint: 'Image Helper chỉ bọc kết quả bằng IMG_GEN; nội dung prompt ảnh do chỉ dẫn bên dưới quyết định.',
             }),
@@ -135,6 +144,7 @@ export const PromptPage = {
                     }),
                 )
                 : null,
+            buildCharacterMemoryVariableHelp(characterMemoryContext),
             mode === PROMPT_AUTHORING_MODE.PRESET
                 ? buildPresetAuthoring({ prompt, updatePrompt, rerender })
                 : buildGeneralAuthoring({ prompt, updatePrompt, rerender }),
@@ -152,20 +162,118 @@ export const PromptPage = {
         });
         const previewCard = buildCompiledPreview({ store, host });
         const llmConnectionCard = buildLlmConnection({ store, shell });
+        const tabs = createPromptTabs([
+            { id: 'authoring', label: 'Soạn mô tả', content: modeCard },
+            { id: 'sources', label: 'Nguồn dữ liệu', content: lorebookControls },
+            { id: 'preview', label: 'Xem trước', content: previewCard },
+            { id: 'connection', label: 'Kết nối AI', content: llmConnectionCard },
+        ]);
 
         return el(
             'div',
-            { className: 'ih46-page ih46-prompt-authoring-page' },
+            { className: 'ih46-page ih46-page-wide ih46-prompt-authoring-page' },
             title,
             desc,
-            modeCard,
-            lorebookControls,
-            previewCard,
-            llmConnectionCard,
+            tabs,
         );
     },
     unmount: () => {},
 };
+
+function createPromptTabs(items) {
+    if (!items.some(item => item.id === activePromptTab)) activePromptTab = items[0]?.id || '';
+    const tabBar = el('div', {
+        className: 'ih46-tab-bar ih46-prompt-tab-bar',
+        role: 'tablist',
+        'aria-label': 'Các bước tạo mô tả ảnh',
+    });
+    const panels = {};
+    const buttons = {};
+
+    const activate = (tabId, shouldFocus = false) => {
+        if (!buttons[tabId]) return;
+        activePromptTab = tabId;
+        Object.entries(buttons).forEach(([id, tabButton]) => {
+            const active = id === tabId;
+            tabButton.classList.toggle('active', active);
+            tabButton.setAttribute('aria-selected', String(active));
+            tabButton.setAttribute('tabindex', active ? '0' : '-1');
+        });
+        Object.entries(panels).forEach(([id, panel]) => {
+            panel.hidden = id !== tabId;
+        });
+        if (shouldFocus) buttons[tabId].focus();
+    };
+
+    items.forEach((item, index) => {
+        const active = item.id === activePromptTab;
+        const tabId = `ih46-prompt-tab-${item.id}`;
+        const panelId = `ih46-prompt-panel-${item.id}`;
+        const tabButton = el('button', {
+            className: `ih46-tab-btn${active ? ' active' : ''}`,
+            type: 'button',
+            id: tabId,
+            role: 'tab',
+            'aria-controls': panelId,
+            'aria-selected': String(active),
+            tabindex: active ? '0' : '-1',
+        }, item.label);
+        tabButton.addEventListener('click', () => activate(item.id));
+        tabButton.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const nextIndex = event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                    ? items.length - 1
+                    : (index + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+            activate(items[nextIndex].id, true);
+        });
+        buttons[item.id] = tabButton;
+        panels[item.id] = el('div', {
+            className: 'ih46-tab-content ih46-prompt-tab-content',
+            id: panelId,
+            role: 'tabpanel',
+            'aria-labelledby': tabId,
+            tabindex: '0',
+            hidden: !active,
+        }, item.content);
+        tabBar.appendChild(tabButton);
+    });
+
+    return el('div', { className: 'ih46-prompt-tabs' }, tabBar, ...Object.values(panels));
+}
+
+function buildCharacterMemoryVariableHelp(memoryContext) {
+    const variables = [
+        ['{{character_memory}} / {{角色记忆}}', 'Toàn bộ dữ kiện ổn định đã duyệt'],
+        ['{{character_identity}} / {{角色身份}}', 'Danh tính'],
+        ['{{character_appearance}} / {{角色外观}}', 'Ngoại hình ổn định'],
+        ['{{character_prompt_anchors}}', 'Anchor dương'],
+        ['{{character_negative_anchors}}', 'Anchor âm'],
+        ['{{character_memory_revision}}', 'Revision dùng để kiểm tra snapshot'],
+        ['{{角色启用列表}}', 'Alias tương thích preset Krea 2/st-chatu8'],
+    ];
+    return disclosure(
+        'Biến Character Memory cho Krea 2',
+        el(
+            'div',
+            { className: 'ih46-lora-result-list' },
+            banner(
+                memoryContext.available
+                    ? `Đang xem ${memoryContext.displayName} · revision ${memoryContext.revision}. Chỉ approved được đưa vào preview/runtime.`
+                    : 'Nhân vật hiện tại chưa có dữ kiện approved; các biến này sẽ thành chuỗi rỗng.',
+                memoryContext.available ? 'info' : 'warning',
+            ),
+            ...variables.map(([macro, description]) => el(
+                'div',
+                { className: 'ih46-lora-result ih46-lora-result-active' },
+                el('code', null, macro),
+                el('span', { className: 'ih46-text-muted' }, description),
+            )),
+        ),
+    );
+}
 
 function buildGeneralAuthoring({ prompt, updatePrompt }) {
     const enginePrompt = createTextarea(
@@ -396,7 +504,7 @@ function buildPresetAuthoring({ prompt, updatePrompt }) {
 
     const editorPanel = el(
         'section',
-        { className: 'ih46-preset-editor-panel' },
+        { className: 'ih46-preset-editor-panel', hidden: true },
         formGroup('Tên preset', input(
             'text',
             preset.name,
@@ -409,7 +517,7 @@ function buildPresetAuthoring({ prompt, updatePrompt }) {
             preset.sourceFileName ? el('span', { className: 'ih46-text-muted' }, preset.sourceFileName) : null,
             el('span', { className: 'ih46-text-muted' }, `${preset.blocks.length} message block`),
         ),
-        el('h4', { className: 'ih46-subheading' }, `Message blocks · ${preset.blocks.length}`),
+        el('h4', { className: 'ih46-subheading' }, `Các khối nội dung · ${preset.blocks.length}`),
         list,
         el(
             'div',
@@ -420,13 +528,14 @@ function buildPresetAuthoring({ prompt, updatePrompt }) {
             iconButton('Thêm cảnh mới nhất', () => addBlock(PROMPT_CONTEXT_SLOT.LATEST_SCENE), 'secondary', { icon: 'fa-image' }),
         ),
     );
-    let editorVisible = true;
-    const editPresetButton = iconButton('Sửa preset', () => {
+    let editorVisible = false;
+    const editPresetButton = button('Chỉnh nội dung preset', () => {
         editorVisible = !editorVisible;
         editorPanel.hidden = !editorVisible;
         editPresetButton.setAttribute('aria-expanded', String(editorVisible));
-    }, 'secondary', { icon: 'fa-pen-to-square' });
-    editPresetButton.setAttribute('aria-expanded', 'true');
+        editPresetButton.lastChild.textContent = editorVisible ? 'Thu gọn nội dung preset' : 'Chỉnh nội dung preset';
+    }, 'secondary', { icon: 'fa-pen-to-square', small: true });
+    editPresetButton.setAttribute('aria-expanded', 'false');
 
     return el(
         'div',
@@ -609,7 +718,7 @@ function buildLorebookSources({
     void refreshDiagnostic();
 
     return card(
-        '2. Nguồn ngữ cảnh',
+        'Nguồn dữ liệu',
         formGroup('Số tin nhắn lịch sử', input(
             'number',
             prompt.historyCount,
@@ -658,11 +767,21 @@ function buildCompiledPreview({ store, host }) {
         } catch (error) {
             warning = `Preview Lorebook lỗi: ${error?.message || String(error)}`;
         }
+        const sceneCharacters = resolveSceneCharacters(host, currentMesId, {
+            settings,
+            text: latestMessage,
+        });
         const messages = compilePromptAuthoringMessages({
             chat: host?.chat || [],
             currentMesId,
             latestMessage,
             lorebookContext,
+            characterMemoryContext: resolveCharacterMemoryContext({
+                settings,
+                context: host,
+                mesId: currentMesId,
+                sceneCharacters,
+            }),
             promptSettings: {
                 ...settings.promptInjection,
                 startTag: settings.automation?.triggerTag,
@@ -671,6 +790,9 @@ function buildCompiledPreview({ store, host }) {
         });
         clearChildren(preview);
         if (warning) preview.appendChild(banner(warning, 'warning'));
+        if (Array.isArray(messages.warnings)) {
+            messages.warnings.forEach(w => preview.appendChild(banner(w, 'warning')));
+        }
         preview.appendChild(el(
             'p',
             { className: 'ih46-text-muted' },
@@ -696,7 +818,7 @@ function buildCompiledPreview({ store, host }) {
     };
     void render();
     return card(
-        '3. Bản xem trước messages',
+        'Bản xem trước nội dung gửi đi',
         banner('Preview chỉ đọc và không gọi API LLM.', 'info'),
         button('Biên dịch lại preview', () => void render(), 'secondary', { icon: 'fa-rotate' }),
         preview,
@@ -776,7 +898,7 @@ function buildLlmConnection({ store, shell }) {
     testButton = button('Kiểm tra API LLM', () => void testApi(testButton), 'secondary', { icon: 'fa-flask' });
 
     return card(
-        '4. Kết nối LLM',
+        'Kết nối AI',
         disclosure('Cấu hình API OpenAI-compatible', el(
             'div',
             { className: 'ih46-llm-connection-fields' },

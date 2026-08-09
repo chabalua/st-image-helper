@@ -15,7 +15,7 @@ export const AdvancedPage = {
         const store = context.store;
         const shell = context.shell;
         const host = context.hostAdapter;
-        const title = el('h2', { className: 'ih46-page-title' }, 'Nâng cao & Chẩn đoán');
+        const title = el('h2', { className: 'ih46-page-title' }, 'Nâng cao và Chẩn đoán');
         const desc = el('p', { className: 'ih46-page-desc' }, 'Di chuyển, sao lưu và kiểm tra lỗi.');
 
         const migrationRead = readV45Settings(host.extensionSettings);

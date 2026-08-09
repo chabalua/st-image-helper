@@ -44,16 +44,21 @@ test('P2-04D.4 an empty connected catalog does not invent selectable LoRAs', () 
     assert.deepEqual(state.options, [{ value: '', label: '-- Chọn LoRA --' }]);
 });
 
-test('P2-04D.4 page contract uses shared catalog and keeps technical targets in Advanced', async () => {
+test('G4 character details use the shared catalog and keep technical targets behind Sửa', async () => {
     const source = await readFile(new URL('../ui/pages/characters.js', import.meta.url), 'utf8');
 
     assert.match(source, /getSharedComfyUIConnectionSession/);
     assert.match(source, /createComfyUIConnectionStatus/);
     assert.match(source, /createLoraCatalogControlState/);
-    assert.match(source, /Phạm vi cấu hình/);
-    assert.match(source, /disclosure\(['"]Nâng cao['"]/);
-    assert.match(source, /Filename LoRA/);
+    assert.match(source, /Bật hoặc tắt bằng một lần bấm/);
+    assert.match(source, /Đóng sửa/);
+    assert.match(source, /Tệp LoRA/);
     assert.match(source, /Thêm LoRA/);
-    assert.doesNotMatch(source, /input\(\s*['"]text['"],\s*current\.lora\.name/);
-    assert.match(source, /resolveLorasForCharacterKey/);
+    assert.match(source, /Vai trò LoRA/);
+    assert.match(source, /Nhận dạng nhân vật/);
+    assert.match(source, /Phong cách/);
+    assert.match(source, /Chi tiết/);
+    assert.match(source, /createLoraBinding\(\{\s*role:\s*LORA_ROLE\.CHARACTER/s);
+    assert.doesNotMatch(source, /globalLoras/);
+    assert.doesNotMatch(source, /LoRA toàn cục/);
 });

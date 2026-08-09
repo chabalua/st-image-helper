@@ -64,8 +64,24 @@ test('Workflow UI omits passive graph details and exposes ComfyUI prompt additio
 
     assert.doesNotMatch(workflowPage, /Sơ đồ node trực quan|Placeholder động/);
     assert.doesNotMatch(workflowPage, /collectPlaceholders|renderWorkflowGraph|ih46-placeholder-grid/);
-    assert.match(workflowPage, /Positive bổ sung/);
-    assert.match(workflowPage, /Negative bổ sung/);
+    assert.match(workflowPage, /Muốn thêm vào ảnh/);
+    assert.match(workflowPage, /Điều muốn tránh/);
     assert.match(workflowPage, /generation\.positivePromptAddition/);
     assert.match(workflowPage, /generation\.negativePromptAddition/);
+});
+
+test('workflow changes refresh local views without reconnecting a ready ComfyUI session', async () => {
+    const workflowPage = await readFile(new URL('../ui/pages/comfyui.js', import.meta.url), 'utf8');
+
+    assert.doesNotMatch(workflowPage, /refreshConnectedCapabilities/);
+    assert.match(workflowPage, /store\.replaceWorkflowRegistry[\s\S]*?renderWorkflowCard\(\);[\s\S]*?renderControls\(\);[\s\S]*?mountBuilder\(\);/);
+    assert.match(workflowPage, /graphLayout: result\.graphLayout[\s\S]*?renderWorkflowCard\(\);[\s\S]*?renderControls\(\);[\s\S]*?mountBuilder\(\);/);
+});
+
+test('Overview workflow action opens Configuration directly', async () => {
+    const overviewPage = await readFile(new URL('../ui/pages/overview.js', import.meta.url), 'utf8');
+    const workflowPage = await readFile(new URL('../ui/pages/comfyui.js', import.meta.url), 'utf8');
+
+    assert.match(overviewPage, /Chọn quy trình[\s\S]*?initialTab: 'advanced'/);
+    assert.match(workflowPage, /\['connect', 'builder', 'advanced'\]\.includes\(context\.initialTab\)/);
 });

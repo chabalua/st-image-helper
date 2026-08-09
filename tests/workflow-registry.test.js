@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import {
     BUNDLED_WORKFLOW_ID,
+    createWorkflowSelectOptions,
+    findWorkflowNameConflict,
     isProtectedWorkflowProfile,
     markBundledWorkflowProfile,
     markImportedWorkflowProfile,
@@ -49,6 +51,30 @@ test('protected workflow removal fails closed without mutating the registry', ()
     assert.equal(result.activeWorkflowId, 'base');
 });
 
+test('duplicate workflow names remain distinguishable in the select list', () => {
+    const options = createWorkflowSelectOptions({
+        first: { name: 'Anima API Minimal' },
+        second: { name: 'Anima API Minimal' },
+        third: { name: 'Krea 2' },
+    });
+
+    assert.deepEqual(options, [
+        { value: 'first', label: 'Anima API Minimal · bản 1' },
+        { value: 'second', label: 'Anima API Minimal · bản 2' },
+        { value: 'third', label: 'Krea 2' },
+    ]);
+});
+
+test('workflow name conflict can ignore only the profile being overwritten', () => {
+    const workflows = {
+        first: { name: 'Anima API Minimal' },
+        second: { name: 'Krea 2' },
+    };
+
+    assert.equal(findWorkflowNameConflict(workflows, ' anima api minimal ')?.[0], 'first');
+    assert.equal(findWorkflowNameConflict(workflows, 'Anima API Minimal', 'first'), null);
+});
+
 test('workflow registry replacement persists real key deletion without duplicating the starter', () => {
     let saves = 0;
     const context = {
@@ -56,6 +82,7 @@ test('workflow registry replacement persists real key deletion without duplicati
         saveSettingsDebounced: () => { saves += 1; },
     };
     initStore(context);
+    assert.equal(saves, 1);
 
     const initial = getSettings();
     assert.deepEqual(Object.keys(initial.workflows), [BUNDLED_WORKFLOW_ID]);
@@ -72,5 +99,5 @@ test('workflow registry replacement persists real key deletion without duplicati
     assert.equal('custom' in getSettings().workflows, false);
     assert.equal(getSettings().activeWorkflowId, BUNDLED_WORKFLOW_ID);
     assert.equal(context.extensionSettings[EXT_SETTINGS_KEY], getSettings());
-    assert.equal(saves, 2);
+    assert.equal(saves, 3);
 });

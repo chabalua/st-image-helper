@@ -73,4 +73,12 @@ test('P2-04D.5b panel binder prefers content and source anchor text', async () =
     assert.match(source, /placementScope/);
     assert.match(source, /anchorText/);
     assert.match(source, /querySelector\('content'\)/);
+    assert.match(source, /findRenderedParagraphAnchor/);
+    assert.match(source, /resolveDirectChild/);
+    assert.match(source, /findLastNarrativeChild/);
+    assert.match(source, /distributeCollapsedTrailingInsertions/);
+    assert.match(source, /findStoryParagraphSpans\(message\?\.mes\)/);
+    assert.match(source, /child\.matches\?\.\(narrativeSelector\)/);
+    assert.match(source, /data-ih46-after-paragraph/);
+    assert.match(source, /insertBefore\(wrapper, referenceNode\)/);
 });

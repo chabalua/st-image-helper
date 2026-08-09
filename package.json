@@ -1,0 +1,34 @@
+{
+  "name": "sillytavern-image-helper",
+  "version": "46.0.0",
+  "private": true,
+  "description": "Chat-first ComfyUI image generation extension for SillyTavern.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "files": [
+    "manifest.json",
+    "index.js",
+    "style.css",
+    "lib/",
+    "ui/",
+    "workflows/",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "test": "node scripts/run-tests.js",
+    "test:syntax": "node scripts/check-syntax.js",
+    "lint": "eslint index.js lib ui scripts",
+    "audit:install-upgrade": "node scripts/audit-install-upgrade.js",
+    "verify:package": "node scripts/verify-release-package.js",
+    "verify": "npm run test && npm run test:syntax && npm run lint && npm run verify:package"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.8.0",
+    "globals": "^17.8.0"
+  }
+}

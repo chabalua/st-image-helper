@@ -46,6 +46,18 @@ test('job manager preserves optional IMG_GEN block identity in state events', ()
     assert.equal(states[0].blockId, 'img_abc_0');
 });
 
+test('job manager preserves retry lineage without reusing the previous job identity', () => {
+    const manager = new GenerationJobManager();
+    const job = manager.create({
+        ...identity('job-retry'),
+        retryOfJobId: 'job-failed',
+    });
+
+    assert.equal(job.jobId, 'job-retry');
+    assert.equal(job.retryOfJobId, 'job-failed');
+    assert.equal(manager.get('job-retry').retryOfJobId, 'job-failed');
+});
+
 test('P1-05 job events preserve paragraph binding identity', () => {
     const events = [];
     const manager = new GenerationJobManager({

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 test('P2-04D.5c manual prompt generation atomically replaces old blocks', async () => {
-    const source = await readFile(new URL('../index.js', import.meta.url), 'utf8');
+    const source = await readFile(new URL('../lib/insertion-coordinator.js', import.meta.url), 'utf8');
 
     assert.doesNotMatch(source, /Phản hồi này đã có IMG_GEN block/);
     assert.match(source, /removeAllImgGenBlocks\(/);
@@ -15,7 +15,7 @@ test('P2-04D.5c manual prompt generation atomically replaces old blocks', async 
 
 test('P2-04D.5f manual st-chatu8 generation asks for runtime requirements before calling the LLM', async () => {
     const [source, dialogs] = await Promise.all([
-        readFile(new URL('../index.js', import.meta.url), 'utf8'),
+        readFile(new URL('../lib/insertion-coordinator.js', import.meta.url), 'utf8'),
         readFile(new URL('../ui/prompt-dialogs.js', import.meta.url), 'utf8'),
     ]);
 

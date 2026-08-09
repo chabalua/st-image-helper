@@ -9,17 +9,24 @@ import {
 import {
     captureMessageOwnership,
     serializeMessageOwnership,
+    targetsCurrentMessageOwnership,
 } from '../../lib/message-ownership.js';
 import {
     getGenerationBindingId,
     getGenerationBindings,
 } from '../../lib/chat-image-bindings.js';
+import { parseImgGenBlocks } from '../../lib/img-gen-parser.js';
 import { getGenerationImageUrls } from '../../lib/media-repository.js';
 import { suppressRenderedImgGenBlocks } from '../../lib/rendered-img-gen.js';
 import { resolveImgGenContentPlacement } from '../../lib/content-block-placement.js';
+import {
+    distributeCollapsedTrailingInsertions,
+    findStoryParagraphSpans,
+} from '../../lib/story-paragraphs.js';
 
 let _context = null;
 let _panels = new Map();
+let _queuePanelStates = createQueuePanelStateBuffer();
 let _actions = {};
 const LEGACY_IMG_GEN_PANEL_MARKERS = [
     'imgpb-details-container',
@@ -74,6 +81,17 @@ export function setupMessageObserver(context, actions = {}) {
         updatePanelState(data, data.state);
     });
 
+    eventBus.on(EVENTS.GENERATION_QUEUE_CHANGED, (data) => {
+        const update = getQueuePanelUpdate(data);
+        if (!update || !isCurrentQueuePayload(update)) return;
+        // MESSAGE_RECEIVED can enqueue blocks before SillyTavern mounts the
+        // message DOM. Retain this session-only state so a later panel mount
+        // does not fall back to the synthetic idle state.
+        _queuePanelStates.remember(update);
+        ensurePanelMounted(update.mesId, update);
+        updatePanelState(update, update.state);
+    });
+
     const observer = new MutationObserver((mutations) => {
         const affectedMessages = new Set();
         const collectMessage = node => {
@@ -122,6 +140,7 @@ export function cleanupPanels() {
         if (removable?.parentNode) removable.parentNode.removeChild(removable);
     }
     _panels.clear();
+    _queuePanelStates.clear();
     for (const button of document.querySelectorAll('.ih46-create-prompt-button')) {
         button.remove();
     }
@@ -187,14 +206,177 @@ function mountMessagePromptButton(messageEl, mesId) {
 function mountStoredBindings(messageEl, mesId) {
     if (!messageEl || mesId === null || mesId === undefined) return;
     const message = _context?.chat?.[String(mesId)];
-    const bindings = getGenerationBindings(message);
+    const tags = typeof _actions.getImgGenTags === 'function'
+        ? _actions.getImgGenTags()
+        : undefined;
+    const bindings = getRenderableMessageBindings(message, tags);
     if (bindings.length > 0) {
         suppressLegacyImgGenPanels(messageEl);
         suppressMessagePromptBlocks(messageEl);
     }
-    for (const generation of bindings) {
-        mountPanelForBinding(messageEl, mesId, resolveGenerationPlacement(mesId, generation));
+    const resolvedBindings = bindings.map(
+        generation => resolveGenerationPlacement(mesId, generation),
+    );
+    const displayBindings = distributeCollapsedTrailingInsertions(
+        resolvedBindings,
+        findStoryParagraphSpans(message?.mes).length,
+    );
+    for (const generation of displayBindings) {
+        const liveQueueTask = typeof _actions.getQueueTask === 'function'
+            ? _actions.getQueueTask({
+                mesId: String(mesId),
+                bindingId: resolveBindingId(generation),
+            })
+            : null;
+        const runtimeJob = typeof _actions.getRuntimeJob === 'function'
+            ? _actions.getRuntimeJob({
+                mesId: String(mesId),
+                bindingId: resolveBindingId(generation),
+                jobId: generation.jobId,
+            })
+            : null;
+        const sessionGeneration = resolveStoredGenerationForSession(generation, {
+            liveQueueTask,
+            runtimeJob,
+        });
+        mountPanelForBinding(messageEl, mesId, sessionGeneration);
+        const queued = getQueuePanelUpdate(liveQueueTask)
+            || _queuePanelStates.recall(mesId, generation);
+        if (queued && isCurrentQueuePayload(queued)) {
+            updatePanelState(queued, queued.state);
+        }
     }
+}
+
+/**
+ * Reconcile persisted state with work that actually exists in this browser
+ * session. Runtime state wins while the job/queue is retained. A persisted
+ * non-terminal state without live work is an interrupted job and must offer a
+ * deliberate retry instead of showing an endless spinner or auto-resuming.
+ *
+ * @param {object} generation
+ * @param {{ liveQueueTask?: object|null, runtimeJob?: object|null }} runtime
+ * @returns {object}
+ */
+export function resolveStoredGenerationForSession(generation, runtime = {}) {
+    const liveState = runtime.runtimeJob?.state || runtime.liveQueueTask?.state;
+    if (liveState) {
+        return {
+            ...generation,
+            ...(runtime.runtimeJob || runtime.liveQueueTask),
+            bindingId: resolveBindingId(generation),
+            state: liveState,
+        };
+    }
+    if ([GEN_STATE.QUEUED, GEN_STATE.GENERATING, GEN_STATE.DOWNLOADING].includes(generation?.state)) {
+        return {
+            ...generation,
+            state: GEN_STATE.ERROR,
+            interruptedState: generation.state,
+            error: 'Phiên tạo ảnh trước đã bị gián đoạn. Hãy bấm Thử lại để xác nhận chạy lại.',
+        };
+    }
+    return generation;
+}
+
+/**
+ * Build the panels visible for one message without persisting synthetic state.
+ *
+ * Saved bindings remain authoritative for existing jobs and galleries. A valid
+ * raw IMG_GEN block that has not been queued yet receives an idle panel so the
+ * manual flow can expose "Tạo ảnh" while automation is disabled.
+ *
+ * @param {object|null|undefined} message
+ * @param {{ startTag?: string, endTag?: string }} [tags]
+ * @returns {Array<object>}
+ */
+export function getRenderableMessageBindings(message, tags = {}) {
+    const stored = getGenerationBindings(message);
+    const source = typeof message?.mes === 'string' ? message.mes : '';
+    if (!source) return stored;
+
+    let parsed;
+    try {
+        parsed = parseImgGenBlocks(source, tags);
+    } catch (error) {
+        console.debug('[ih46:inline-panel] Could not parse message prompt blocks:', error.message);
+        return stored;
+    }
+
+    const usedStoredIndexes = new Set();
+    const sourceBindings = [];
+    for (const block of parsed.blocks) {
+        const storedIndex = stored.findIndex((generation, index) => (
+            !usedStoredIndexes.has(index)
+            && (
+                getGenerationBindingId(generation) === block.blockId
+                || String(generation?.blockId || '') === block.blockId
+            )
+        ));
+        if (storedIndex !== -1) {
+            usedStoredIndexes.add(storedIndex);
+            sourceBindings.push(stored[storedIndex]);
+            continue;
+        }
+        if (!block.shouldGenerate) continue;
+        sourceBindings.push({
+            bindingId: block.blockId,
+            blockId: block.blockId,
+            blockIndex: block.index,
+            state: GEN_STATE.IDLE,
+            rawPrompt: block.content.trim(),
+            prompt: block.prompt,
+        });
+    }
+
+    for (const [index, generation] of stored.entries()) {
+        if (!usedStoredIndexes.has(index)) sourceBindings.push(generation);
+    }
+    return sourceBindings;
+}
+
+/**
+ * Normalize queue task notifications for the inline panel without persisting a
+ * fake job. The worker remains the authority that creates/persists real jobs.
+ */
+export function getQueuePanelUpdate(data = {}) {
+    const visibleStates = new Set([
+        GEN_STATE.QUEUED,
+        GEN_STATE.GENERATING,
+        GEN_STATE.READY,
+        GEN_STATE.ERROR,
+        GEN_STATE.CANCELLED,
+    ]);
+    if (!visibleStates.has(data?.state)) return null;
+    const bindingId = data?.bindingId || data?.blockId;
+    if (!bindingId) return null;
+    return {
+        ...data,
+        bindingId: String(bindingId),
+        blockId: data?.blockId ? String(data.blockId) : String(bindingId),
+    };
+}
+
+/**
+ * Session-only queue state used to bridge the enqueue-before-DOM race. It does
+ * not write chat metadata; persisted generation jobs remain authoritative.
+ */
+export function createQueuePanelStateBuffer() {
+    const updates = new Map();
+    return {
+        remember(data) {
+            const update = getQueuePanelUpdate(data);
+            if (!update) return null;
+            updates.set(makePanelKey(update.mesId, update), update);
+            return update;
+        },
+        recall(mesId, generation) {
+            return updates.get(makePanelKey(mesId, generation)) || null;
+        },
+        clear() {
+            updates.clear();
+        },
+    };
 }
 
 function ensurePanelMounted(mesId, generation = {}) {
@@ -213,19 +395,20 @@ function mountPanelForBinding(messageEl, mesId, generation) {
     if (existing && messageEl.contains(existing.anchor)) return existing.panel;
     if (existing) _panels.delete(key);
 
-    const container = messageEl.querySelector('.mes_text') || messageEl;
-    const anchor = createParagraphAnchor(container, {
-        bindingId,
-        afterParagraph: generation.afterParagraph,
-        insertionIndex: generation.insertionIndex,
-    });
-    const panel = mountInlinePanel(anchor, {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'ih46-inline-panel-wrapper ih46-paragraph-image-anchor';
+    wrapper.setAttribute('data-ih46-binding-id', bindingId);
+    wrapper.setAttribute('data-ih46-mes-id', String(mesId));
+    mountPanelWrapper(messageEl, wrapper, generation);
+
+    const panel = mountInlinePanel(wrapper, {
         id: `mes-${String(mesId)}-${bindingId}`,
         initialState: generation.state || GEN_STATE.IDLE,
         initialExpanded: (
             !getGenerationImageUrls(generation).length
             || generation.state === GEN_STATE.ERROR
         ),
+        images: getGenerationImageUrls(generation),
         prompt: resolveRawPrompt(mesId, bindingId, generation),
         initialActiveIndex: generation.activeImageIndex,
         onGenerate: typeof _actions.onGenerate === 'function'
@@ -274,11 +457,121 @@ function mountPanelForBinding(messageEl, mesId, generation) {
         },
     });
 
-    _panels.set(key, { panel, anchor, mesId: String(mesId), bindingId });
-    for (const url of getGenerationImageUrls(generation)) {
-        if (!panel.images.includes(url)) panel.addImage(url);
-    }
+    _panels.set(key, { panel, anchor: wrapper, mesId: String(mesId), bindingId });
     return panel;
+}
+
+function mountPanelWrapper(messageEl, wrapper, generation) {
+    const placement = resolvePanelMountTarget(messageEl, generation);
+    const afterParagraph = normalizeOptionalInteger(generation?.afterParagraph);
+    const insertionIndex = normalizeOptionalInteger(generation?.insertionIndex) ?? 0;
+    if (afterParagraph !== null) {
+        wrapper.setAttribute('data-ih46-after-paragraph', String(afterParagraph));
+    }
+    wrapper.setAttribute('data-ih46-insertion-index', String(insertionIndex));
+    if (generation?.placementScope) {
+        wrapper.setAttribute('data-ih46-placement-scope', String(generation.placementScope));
+    }
+
+    let referenceNode = placement.referenceNode;
+    while (isWhitespaceTextNode(referenceNode)) referenceNode = referenceNode.nextSibling;
+    while (isEarlierPanelForSameParagraph(referenceNode, afterParagraph, insertionIndex)) {
+        referenceNode = referenceNode.nextSibling;
+        while (isWhitespaceTextNode(referenceNode)) referenceNode = referenceNode.nextSibling;
+    }
+    placement.container.insertBefore(wrapper, referenceNode);
+}
+
+function resolvePanelMountTarget(messageEl, generation) {
+    const messageText = messageEl.querySelector('.mes_text');
+    const content = generation?.placementScope === 'content'
+        ? messageEl.querySelector('content')
+        : null;
+    const container = content || messageText || messageEl;
+    const paragraphs = collectRenderedParagraphs(container);
+    const afterParagraph = normalizeOptionalInteger(generation?.afterParagraph);
+    if (afterParagraph === 0) {
+        return { container, referenceNode: paragraphs[0] || container.firstChild };
+    }
+
+    const anchor = findRenderedParagraphAnchor(
+        paragraphs,
+        generation?.anchorText,
+        afterParagraph,
+    );
+    const directAnchor = anchor
+        ? resolveDirectChild(container, anchor)
+        : findLastNarrativeChild(container);
+    return { container, referenceNode: directAnchor?.nextSibling || null };
+}
+
+function collectRenderedParagraphs(container) {
+    const selectors = 'p, blockquote, pre, li, h1, h2, h3, h4, h5, h6';
+    const candidates = Array.from(container.querySelectorAll(selectors));
+    for (const child of container.children || []) {
+        if (!child.matches?.('.ih46-inline-panel-wrapper, script, style, textarea')) {
+            candidates.push(child);
+        }
+    }
+    return [...new Set(candidates)].filter(element => (
+        !element.closest?.('.ih46-inline-panel-wrapper')
+        && normalizeRenderedText(element.textContent)
+    ));
+}
+
+function findRenderedParagraphAnchor(paragraphs, anchorText, afterParagraph) {
+    const normalizedAnchor = normalizeRenderedText(anchorText);
+    if (normalizedAnchor) {
+        const exact = paragraphs.find(paragraph => (
+            normalizeRenderedText(paragraph.textContent) === normalizedAnchor
+        ));
+        if (exact) return exact;
+        const containing = paragraphs.find(paragraph => (
+            normalizeRenderedText(paragraph.textContent).includes(normalizedAnchor)
+        ));
+        if (containing) return containing;
+    }
+    return afterParagraph && afterParagraph <= paragraphs.length
+        ? paragraphs[afterParagraph - 1]
+        : null;
+}
+
+function resolveDirectChild(container, element) {
+    let current = element;
+    while (current?.parentElement && current.parentElement !== container) {
+        current = current.parentElement;
+    }
+    return current?.parentElement === container ? current : null;
+}
+
+function findLastNarrativeChild(container) {
+    const narrativeSelector = 'p, blockquote, pre, li, h1, h2, h3, h4, h5, h6';
+    const children = Array.from(container.children || []);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+        const child = children[index];
+        if (
+            child.matches?.(narrativeSelector)
+            && normalizeRenderedText(child.textContent)
+        ) {
+            return child;
+        }
+    }
+    return null;
+}
+
+function normalizeRenderedText(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function isWhitespaceTextNode(node) {
+    return node?.nodeType === 3 && !String(node.textContent || '').trim();
+}
+
+function isEarlierPanelForSameParagraph(node, afterParagraph, insertionIndex) {
+    if (!node?.matches?.('.ih46-inline-panel-wrapper')) return false;
+    const nodeParagraph = normalizeOptionalInteger(node.getAttribute('data-ih46-after-paragraph'));
+    const nodeInsertion = normalizeOptionalInteger(node.getAttribute('data-ih46-insertion-index')) ?? 0;
+    return nodeParagraph === afterParagraph && nodeInsertion <= insertionIndex;
 }
 
 function resolveRawPrompt(mesId, bindingId, generation) {
@@ -349,46 +642,6 @@ export function isLegacyImgGenPanelFrame(iframe) {
     }
 }
 
-function createParagraphAnchor(container, generation) {
-    const anchor = document.createElement('div');
-    anchor.className = 'ih46-paragraph-image-anchor';
-    anchor.setAttribute('data-ih46-binding-id', generation.bindingId);
-    const afterParagraph = normalizeOptionalInteger(generation.afterParagraph);
-    const insertionIndex = normalizeOptionalInteger(generation.insertionIndex) ?? Number.MAX_SAFE_INTEGER;
-    const contentRoot = generation.placementScope === 'content'
-        ? container.querySelector('content')
-        : null;
-    const searchRoot = contentRoot || container;
-    if (afterParagraph === null) {
-        searchRoot.appendChild(anchor);
-        return anchor;
-    }
-
-    anchor.setAttribute('data-ih46-after-paragraph', String(afterParagraph));
-    anchor.setAttribute('data-ih46-insertion-index', String(insertionIndex));
-    const storyParagraphs = [...searchRoot.querySelectorAll('p')]
-        .filter(paragraph => !/\[\/?IMG_GEN\]/i.test(paragraph.textContent || ''));
-    const target = findSourceTextAnchor(searchRoot, generation.anchorText)
-        || storyParagraphs[afterParagraph - 1];
-    if (!target) {
-        if (afterParagraph === 0 && searchRoot.firstChild) {
-            searchRoot.insertBefore(anchor, searchRoot.firstChild);
-        } else {
-            searchRoot.appendChild(anchor);
-        }
-        return anchor;
-    }
-
-    const siblingAnchors = [...searchRoot.querySelectorAll(
-        `.ih46-paragraph-image-anchor[data-ih46-after-paragraph="${afterParagraph}"]`,
-    )];
-    const previous = siblingAnchors
-        .filter(item => Number(item.getAttribute('data-ih46-insertion-index')) <= insertionIndex)
-        .at(-1);
-    (previous || target).insertAdjacentElement('afterend', anchor);
-    return anchor;
-}
-
 function resolveGenerationPlacement(mesId, generation) {
     if (normalizeOptionalInteger(generation?.afterParagraph) !== null) return generation;
     const message = _context?.chat?.[String(mesId)];
@@ -399,24 +652,6 @@ function resolveGenerationPlacement(mesId, generation) {
         : undefined;
     const placement = resolveImgGenContentPlacement(message.mes, blockId, tags);
     return placement ? { ...generation, ...placement } : generation;
-}
-
-function findSourceTextAnchor(root, anchorText) {
-    const expected = normalizeRenderedText(anchorText);
-    if (!root?.querySelectorAll || !expected) return null;
-    const candidates = [...root.querySelectorAll('p, blockquote, li, div, span')]
-        .filter(element => !element.closest?.('.ih46-gen-panel'))
-        .map(element => ({
-            element,
-            text: normalizeRenderedText(element.textContent),
-        }))
-        .filter(candidate => candidate.text === expected || candidate.text.includes(expected))
-        .sort((left, right) => left.text.length - right.text.length);
-    return candidates[0]?.element || null;
-}
-
-function normalizeRenderedText(value) {
-    return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
 function createPanelEventPayload(mesId, bindingId) {
@@ -439,11 +674,17 @@ function isCurrentChatPayload(data) {
     return targetsCurrentGeneration(data, _context);
 }
 
+function isCurrentQueuePayload(data) {
+    return targetsCurrentMessageOwnership(data, _context);
+}
+
 function updatePanelState(generation, state, data = {}) {
     const panel = _panels.get(makePanelKey(generation.mesId, generation))?.panel;
     if (!panel) return;
 
-    panel.setState(state);
+    // Avoid a MutationObserver feedback loop when late-mounted panels reconcile
+    // the same retained queue state on every DOM mutation.
+    if (panel.state !== state) panel.setState(state);
     if (
         data.count !== undefined
         || data.totalCount !== undefined

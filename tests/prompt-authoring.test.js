@@ -83,6 +83,86 @@ test('P2-04D.5 Preset mode keeps ordered roles/enabled flags and resolves dynami
     assert.ok(messages.every(item => !/Positive:|Negative:/i.test(item.content)));
 });
 
+test('preset mode automatically carries the latest completed visual state into a new chat turn', () => {
+    const messages = compilePromptAuthoringMessages({
+        chat: [{
+            is_user: false,
+            mes: 'Previous story [IMG_GEN]planned prompt hidden from history[/IMG_GEN]',
+            extra: {
+                ih46_generations: [{
+                    state: 'ready',
+                    insertionIndex: 0,
+                    generationSnapshot: {
+                        scene: {
+                            positivePrompt: 'Aria in the same blue dress, holding a silver key',
+                        },
+                    },
+                }, {
+                    state: 'idle',
+                    insertionIndex: 1,
+                    prompt: 'unrendered future outfit',
+                }],
+            },
+        }, {
+            is_user: true,
+            mes: 'Continue the story',
+        }],
+        currentMesId: 2,
+        latestMessage: 'Aria enters the next room.',
+        promptSettings: {
+            authoringMode: PROMPT_AUTHORING_MODE.PRESET,
+            historyCount: 1,
+            preset: {
+                sourceFormat: 'st-chatu8-context',
+                blocks: [{
+                    id: 'context',
+                    role: 'system',
+                    enabled: true,
+                    content: 'HISTORY={{上下文}}\nSCENE={{正文}}',
+                }],
+            },
+        },
+    });
+
+    const payload = messages.map(message => message.content).join('\n');
+    assert.match(payload, /<visual_continuity>/);
+    assert.match(payload, /Aria in the same blue dress, holding a silver key/);
+    assert.doesNotMatch(payload, /unrendered future outfit/);
+    assert.doesNotMatch(payload, /planned prompt hidden from history/);
+    assert.match(payload, /Aria enters the next room\./);
+});
+
+test('preset visual-continuity macro controls placement without duplicating automatic context', () => {
+    const messages = compilePromptAuthoringMessages({
+        chat: [{
+            mes: 'Previous generated turn',
+            extra: {
+                ih46_generation: {
+                    state: 'ready',
+                    prompt: 'latest completed state',
+                },
+            },
+        }],
+        currentMesId: 1,
+        latestMessage: 'Current scene',
+        promptSettings: {
+            authoringMode: PROMPT_AUTHORING_MODE.PRESET,
+            preset: {
+                blocks: [{
+                    id: 'continuity',
+                    role: 'system',
+                    content: 'STATE={{image_continuity}}',
+                }],
+            },
+        },
+    });
+
+    const payload = messages.map(message => message.content).join('\n');
+    assert.match(payload, /STATE=<visual_continuity>/);
+    assert.equal(payload.match(/<visual_continuity>/g)?.length, 1);
+    assert.doesNotMatch(payload, /\{\{image_continuity\}\}/);
+});
+
 test('P2-04D.5 SillyTavern preset import/export retains unknown fields, prompt order and enabled state', () => {
     const source = {
         temperature: 0.75,
@@ -414,12 +494,14 @@ test('P2-04D.5 page contract separates authoring, context sources and LLM connec
         readFile(new URL('../ui/app-shell.js', import.meta.url), 'utf8'),
     ]);
 
-    assert.match(shellSource, /'LLM tạo prompt'/);
+    assert.match(shellSource, /'AI tạo mô tả ảnh'/);
     assert.match(pageSource, /Prompt tổng/);
     assert.match(pageSource, /Preset/);
-    assert.match(pageSource, /Nguồn ngữ cảnh/);
-    assert.match(pageSource, /Bản xem trước messages/);
-    assert.match(pageSource, /Kết nối LLM/);
+    assert.match(pageSource, /Nguồn dữ liệu/);
+    assert.match(pageSource, /Bản xem trước nội dung gửi đi/);
+    assert.match(pageSource, /Kết nối AI/);
+    assert.match(pageSource, /role: 'tablist'/);
+    assert.match(pageSource, /role: 'tabpanel'/);
     assert.match(pageSource, /Số prompt ảnh/);
     assert.match(pageSource, /Góc nhìn mặc định/);
     assert.match(pageSource, /Yêu cầu phụ mặc định/);
@@ -427,7 +509,7 @@ test('P2-04D.5 page contract separates authoring, context sources and LLM connec
     assert.match(pageSource, /importPromptPresetDocuments/);
     assert.match(pageSource, /exportPromptPresetDocument/);
     assert.match(pageSource, /iconButton\('Tạo preset mới'/);
-    assert.match(pageSource, /iconButton\('Sửa preset'/);
+    assert.match(pageSource, /button\('Chỉnh nội dung preset'/);
     assert.match(pageSource, /iconButton\('Xóa preset'/);
     assert.doesNotMatch(pageSource, /Tiền tố positive/);
     assert.doesNotMatch(pageSource, /Negative prefix/);

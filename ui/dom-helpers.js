@@ -237,8 +237,9 @@ export function select(options, value, onChange, attrs = {}) {
     }));
 
     for (const opt of options) {
-        const option = el('option', { value: opt.value }, opt.label);
-        if (opt.value === value) {
+        const { value: optValue, label: optLabel, ...rest } = opt;
+        const option = el('option', { value: optValue, ...rest }, optLabel);
+        if (optValue === value) {
             option.selected = true;
         }
         sel.appendChild(option);
@@ -380,10 +381,18 @@ export function formGroup(labelText, control, opts = {}) {
 
     if (labelText) {
         const labelEl = el('label', { className: 'ih46-label' }, text(labelText));
+        const canAssociateLabel = ['INPUT', 'SELECT', 'TEXTAREA'].includes(control?.tagName);
+        if (canAssociateLabel) {
+            const controlId = opts.htmlFor
+                || control.id
+                || `${EXT_DOM_PREFIX}-field-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            control.id = controlId;
+            labelEl.htmlFor = controlId;
+        }
         if (opts.hint) {
             labelEl.appendChild(el('span', { className: 'ih46-label-hint' }, opts.hint));
         }
-        if (opts.htmlFor) {
+        if (opts.htmlFor && !canAssociateLabel) {
             labelEl.setAttribute('for', opts.htmlFor);
         }
         group.appendChild(labelEl);

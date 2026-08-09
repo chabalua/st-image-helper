@@ -1,20 +1,36 @@
 import { strict as assert } from 'node:assert';
 import { Buffer } from 'node:buffer';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-
-import express from 'express';
-import { WebSocketServer } from 'ws';
 
 import { ComfyUIClient, injectGetRequestHeaders } from '../lib/comfyui-client.js';
 import { GenerationService } from '../lib/generation-service.js';
 
 const appRootUrl = new URL('../../../../../../', import.meta.url);
-const { setConfigFilePath } = await import('../../../../../../src/util.js');
-setConfigFilePath(fileURLToPath(new URL('config.yaml', appRootUrl)));
-const { router: stableDiffusionRouter } = await import('../../../../../../src/endpoints/stable-diffusion.js');
+const stableDiffusionSourceUrl = new URL('src/endpoints/stable-diffusion.js', appRootUrl);
+let express = null;
+let WebSocketServer = null;
+let stableDiffusionRouter = null;
+
+try {
+    await access(stableDiffusionSourceUrl);
+    const { setConfigFilePath } = await import('../../../../../../src/util.js');
+    setConfigFilePath(fileURLToPath(new URL('config.yaml', appRootUrl)));
+    const [stableDiffusionModule, expressModule, wsModule] = await Promise.all([
+        import('../../../../../../src/endpoints/stable-diffusion.js'),
+        import('express'),
+        import('ws'),
+    ]);
+    stableDiffusionRouter = stableDiffusionModule.router;
+    express = expressModule.default;
+    WebSocketServer = wsModule.WebSocketServer;
+} catch {
+    // A standalone extension checkout intentionally has no SillyTavern server.
+    // Client contracts still run; enhanced-proxy integration is verified only
+    // when the host source and its dependencies are available.
+}
 
 test('P2-04D.5a ComfyUI client consumes NDJSON progress before the final image', async (t) => {
     injectGetRequestHeaders(() => ({ 'Content-Type': 'application/json' }));
@@ -76,11 +92,13 @@ test('P2-04D.5a generation service forwards progress callback to transport', asy
     assert.equal(received[0].percent, 42);
 });
 
-test('P2-04D.5a server and panel expose streamed percent telemetry', async () => {
+test('P2-04D.5a server, orchestrator, and panel expose streamed percent telemetry', {
+    skip: !stableDiffusionRouter && 'Requires a full SillyTavern host checkout',
+}, async () => {
     const extensionRoot = new URL('../', import.meta.url);
-    const [server, indexSource, panelSource, componentSource] = await Promise.all([
+    const [server, orchestratorSource, panelSource, componentSource] = await Promise.all([
         readFile(new URL('src/endpoints/stable-diffusion.js', appRootUrl), 'utf8'),
-        readFile(new URL('index.js', extensionRoot), 'utf8'),
+        readFile(new URL('lib/generation-orchestrator.js', extensionRoot), 'utf8'),
         readFile(new URL('ui/inline-panel.js', extensionRoot), 'utf8'),
         readFile(new URL('ui/components/inline-image-panel.js', extensionRoot), 'utf8'),
     ]);
@@ -88,13 +106,15 @@ test('P2-04D.5a server and panel expose streamed percent telemetry', async () =>
     assert.match(server, /comfy\.post\('\/generate-stream'/);
     assert.match(server, /new WebSocket/);
     assert.match(server, /application\/x-ndjson/);
-    assert.match(indexSource, /EVENTS\.GENERATION_PROGRESS/);
+    assert.match(orchestratorSource, /EVENTS\.GENERATION_PROGRESS/);
     assert.match(panelSource, /progressBar/);
     assert.match(panelSource, /percent/);
     assert.match(componentSource, /data\.percent/);
 });
 
-test('P2-04D.5a proxy relays a real ComfyUI WebSocket progress event', async (t) => {
+test('P2-04D.5a proxy relays a real ComfyUI WebSocket progress event', {
+    skip: !stableDiffusionRouter && 'Requires a full SillyTavern host checkout',
+}, async (t) => {
     let historyPolls = 0;
     let progressSocket = null;
     const fakeComfy = http.createServer(async (request, response) => {

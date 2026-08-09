@@ -7,6 +7,7 @@ import {
     resolveLorebookContext,
 } from '../lib/lorebook-context-resolver.js';
 import { createDefaultSettings } from '../lib/schema.js';
+import { buildCardId, createScenePreset } from '../lib/character-library-schema.js';
 
 test('P2-02 resolves global, character and profile books once with source diagnostics', async () => {
     const settings = createDefaultSettings();
@@ -85,6 +86,7 @@ test('P2-02 resolves global, character and profile books once with source diagno
         LOREBOOK_SOURCE.GLOBAL,
         LOREBOOK_SOURCE.CHARACTER,
         LOREBOOK_SOURCE.PROFILE,
+        LOREBOOK_SOURCE.SCENE,
     ]);
     const shared = result.books.find(book => book.bookName === 'Shared Book');
     assert.deepEqual(shared.sources, [
@@ -209,4 +211,76 @@ test('P2-02 never activates disabled or regex entries during read-only diagnosti
         result.skippedEntries.find(entry => entry.uid === 2)?.reason,
         LOREBOOK_SKIP_REASON.REGEX_UNSUPPORTED,
     );
+});
+
+test('G4.1 scene entry overrides change only Image Helper runtime selection', async () => {
+    const settings = createDefaultSettings();
+    const sourceBook = {
+        name: 'Scene Book',
+        entries: {
+            1: { uid: 1, constant: true, content: 'Normally enabled' },
+            2: { uid: 2, disable: true, constant: true, content: 'Explicitly enabled for this scene' },
+        },
+    };
+    settings.lorebooks.global = ['Scene Book'];
+    settings.characterLibrary.scenePresets.scene = createScenePreset({
+        id: 'scene',
+        displayName: 'Cảnh hiện tại',
+        cardId: buildCardId('aria.png'),
+        characterKey: 'aria.png',
+        lorebookSelections: [{
+            id: 'world:scene%20book',
+            name: 'Scene Book',
+            enabled: true,
+            entryOverrides: { 1: false, 2: true },
+            futureSelection: { keep: true },
+        }],
+    });
+    settings.characterLibrary.activeScenePresetId = 'scene';
+    settings.characterLibrary.activeScenePresetByCard[buildCardId('aria.png')] = 'scene';
+    const context = {
+        characterId: 0,
+        characters: [{ avatar: 'aria.png', name: 'Aria' }],
+        chat: [],
+        loadWorldInfo: async () => sourceBook,
+    };
+
+    const result = await resolveLorebookContext(context, { settings, characterKey: 'aria.png' });
+
+    assert.deepEqual(result.selectedEntries.map(entry => entry.uid), [2]);
+    assert.equal(result.selectedEntries[0].overridden, true);
+    assert.equal(
+        result.skippedEntries.find(entry => entry.uid === 1)?.reason,
+        LOREBOOK_SKIP_REASON.ENTRY_SELECTION_DISABLED,
+    );
+    assert.equal(sourceBook.entries[1].disable, undefined);
+    assert.equal(sourceBook.entries[2].disable, true, 'SillyTavern source must remain unchanged');
+});
+
+test('G4.1 resolves an embedded Character Card lorebook without a standalone file', async () => {
+    const settings = createDefaultSettings();
+    let loadCalls = 0;
+    const context = {
+        characterId: 0,
+        characters: [{
+            avatar: 'aria.png',
+            data: {
+                character_book: {
+                    name: 'Aria embedded',
+                    entries: [{ id: 7, constant: true, content: 'Embedded context', enabled: true }],
+                },
+            },
+        }],
+        chat: [],
+        loadWorldInfo: async () => {
+            loadCalls += 1;
+            return null;
+        },
+    };
+
+    const result = await resolveLorebookContext(context, { settings });
+
+    assert.equal(loadCalls, 0);
+    assert.deepEqual(result.selectedEntries.map(entry => entry.uid), [7]);
+    assert.deepEqual(result.books[0].sources, [LOREBOOK_SOURCE.CHARACTER]);
 });

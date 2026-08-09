@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>IH46 Full UI Test</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="../style.css">
 <style>
 body { margin: 0; background: #333; font-family: sans-serif; min-height: 100vh; }
 #controls { position: fixed; top: 10px; right: 10px; z-index: 99999; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -24,7 +24,7 @@ body { margin: 0; background: #333; font-family: sans-serif; min-height: 100vh; 
 <div id="results" style="position:fixed;bottom:10px;right:10px;z-index:99999;background:rgba(0,0,0,0.9);color:#0f0;font-size:11px;padding:8px;border-radius:4px;max-height:50vh;overflow-y:auto;max-width:400px;white-space:pre-wrap;font-family:monospace"></div>
 
 <script type="module">
-import { createSettingsUI } from './ui/app-shell.js';
+import { createSettingsUI } from '../ui/app-shell.js';
 
 window._results = [];
 window._log = function(msg) {
@@ -54,7 +54,7 @@ window.testAll = async function() {
             comfyui: { protocol: 'http', host: '127.0.0.1', port: '8188', apiKey: '' },
             generation: { model: '', vae: '', clip: '', sampler: '', scheduler: '', width: 832, height: 1216, steps: 30, cfg: 4.5, denoise: 1.0, seed: -1, positivePromptAddition: '', negativePromptAddition: '' },
             maxLoras: 5,
-            workflows: [],
+            workflows: {},
             activeWorkflowId: 'default',
         };},
         updateSettings: function() { return this.getSettings(); },

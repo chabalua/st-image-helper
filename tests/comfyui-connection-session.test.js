@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
     COMFYUI_CONNECTION_STATUS,
     ComfyUIConnectionSession,
+    getActiveWorkflowClassTypes,
 } from '../lib/comfyui-connection-session.js';
 import { GenerationService } from '../lib/generation-service.js';
 
@@ -34,8 +35,8 @@ function createClient() {
             calls.push({ method: 'ping', url, auth });
             return true;
         },
-        async getCapabilities(url, auth) {
-            calls.push({ method: 'getCapabilities', url, auth });
+        async getCapabilities(url, auth, classTypes) {
+            calls.push({ method: 'getCapabilities', url, auth, classTypes });
             return capabilities;
         },
     };
@@ -59,6 +60,32 @@ test('connection session stays offline until explicit connect and shares cached 
     assert.equal(secondConsumer.status, COMFYUI_CONNECTION_STATUS.READY);
     assert.equal(secondConsumer.capabilities, client.capabilities);
     assert.equal(client.calls.length, 2);
+});
+
+test('connection requests node definitions only for classes used by the active workflow', async () => {
+    const settings = {
+        ...SETTINGS,
+        activeWorkflowId: 'active',
+        workflows: {
+            active: {
+                workflow: {
+                    1: { class_type: 'UNETLoader', inputs: {} },
+                    2: { class_type: 'KSampler', inputs: {} },
+                    3: { class_type: 'KSampler', inputs: {} },
+                },
+            },
+        },
+    };
+    const client = createClient();
+    const session = new ComfyUIConnectionSession(client);
+
+    assert.deepEqual(getActiveWorkflowClassTypes(settings), ['UNETLoader', 'KSampler']);
+    await session.connect(settings);
+
+    assert.deepEqual(
+        client.calls.find(call => call.method === 'getCapabilities')?.classTypes,
+        ['UNETLoader', 'KSampler'],
+    );
 });
 
 test('connection session deduplicates concurrent explicit connects', async () => {

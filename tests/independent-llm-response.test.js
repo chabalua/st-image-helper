@@ -138,7 +138,21 @@ test('P2-04D.5e parses st-chatu8 XML images without leaking planning or Tag_thin
     const parsed = parseIndependentLlmResponse(response, {
         contract: 'raw-prompt',
         responseDialect: 'st-chatu8-images',
-        sourceText: 'Đoạn thứ nhất.\n\nĐoạn thứ hai.',
+        sourceText: [
+            '<content>',
+            '',
+            'Đoạn thứ nhất.',
+            '',
+            'Đoạn thứ hai.',
+            '',
+            '</content>',
+            '',
+            '<meow_FM>',
+            '',
+            'Bảng trạng thái không được tính là chính văn.',
+            '',
+            '</meow_FM>',
+        ].join('\n'),
     });
 
     assert.equal(parsed.format, 'st-chatu8-xml');

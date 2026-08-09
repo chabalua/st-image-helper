@@ -36,6 +36,32 @@ test('P1-05 preserves insertion order when multiple images target one paragraph'
     );
 });
 
+test('P1-05 inserts inside content and ignores trailing Tavern Helper status HTML', () => {
+    const source = [
+        '<content>',
+        '',
+        'Story one.',
+        '',
+        'Story two.',
+        '',
+        '</content>',
+        '',
+        '<div class="status-card">',
+        '',
+        'Status text is not story.',
+        '',
+        '</div>',
+    ].join('\n');
+    const result = insertImgGenParagraphs(source, [{
+        afterParagraph: 1,
+        prompt: 'inline image',
+    }]);
+
+    assert.ok(result.text.indexOf('Story one.') < result.text.indexOf('[IMG_GEN]'));
+    assert.ok(result.text.indexOf('[IMG_GEN]') < result.text.indexOf('Story two.'));
+    assert.ok(result.text.indexOf('[/IMG_GEN]') < result.text.indexOf('</content>'));
+});
+
 test('P1-05 preserves negative prompts and per-block overrides', () => {
     const result = insertImgGenParagraphs('Only paragraph.', [{
         afterParagraph: 1,

@@ -6,6 +6,7 @@ import {
     isMessageOwnershipCurrent,
     requireOwnedMessage,
     StaleMessageOwnershipError,
+    targetsCurrentMessageOwnership,
 } from '../lib/message-ownership.js';
 
 function makeContext(message) {
@@ -75,6 +76,34 @@ test('a reloaded object with the same stable message identity remains valid', ()
     context.chat[0] = makeMessage();
 
     assert.equal(isMessageOwnershipCurrent(ownership, context), true);
+});
+
+test('queue ownership stays current without a jobId while a sibling owns the active generation', () => {
+    const message = makeMessage({
+        mes: '[IMG_GEN]queued sibling[/IMG_GEN]',
+        extra: {
+            ih46_generation: { jobId: 'active-sibling-job' },
+        },
+    });
+    const context = makeContext(message);
+    const ownership = captureMessageOwnership(context, 0);
+    const queuedPayload = {
+        chatId: ownership.chatId,
+        mesId: ownership.mesId,
+        swipeId: ownership.swipeId,
+        messageKey: ownership.messageKey,
+        bindingId: 'queued-block',
+    };
+
+    assert.equal(targetsCurrentMessageOwnership(queuedPayload, context), true);
+    assert.equal(targetsCurrentMessageOwnership({
+        ...queuedPayload,
+        swipeId: '1',
+    }, context), false);
+    assert.equal(targetsCurrentMessageOwnership({
+        ...queuedPayload,
+        messageKey: 'assistant:different-message',
+    }, context), false);
 });
 
 test('P1-04 append-only ownership permits later stream tokens but rejects rewritten content', () => {

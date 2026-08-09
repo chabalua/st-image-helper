@@ -107,13 +107,16 @@ test('P2-04D.3 clearing the gallery keeps the block but resets generated-image s
 });
 
 test('P2-04D.3 UI contract includes one-image gallery, collapsed prompt, viewer, and explicit deletion', async () => {
-    const [panelSource, cssSource] = await Promise.all([
+    const [panelSource, panelBindingSource, cssSource] = await Promise.all([
         readFile(new URL('../ui/inline-panel.js', import.meta.url), 'utf8'),
+        readFile(new URL('../ui/components/inline-image-panel.js', import.meta.url), 'utf8'),
         readFile(new URL('../style.css', import.meta.url), 'utf8'),
     ]);
 
-    assert.match(panelSource, /ih46-gallery-stage/);
-    assert.match(panelSource, /ih46-gallery-thumbnails/);
+    assert.match(panelSource, /ih46-main-image-btn/);
+    assert.match(panelSource, /ih46-gallery-strip/);
+    assert.match(panelSource, /this\.galleryStage = openBtn/);
+    assert.match(panelSource, /openBtn\.addEventListener\('keydown', event => this\.handleGalleryKeydown\(event\)\)/);
     assert.match(panelSource, /touchstart/);
     assert.match(panelSource, /ArrowLeft/);
     assert.match(panelSource, /Xóa ảnh hiện tại/);
@@ -124,6 +127,8 @@ test('P2-04D.3 UI contract includes one-image gallery, collapsed prompt, viewer,
     assert.match(panelSource, /Escape/);
     assert.match(panelSource, /el\('details'/);
     assert.doesNotMatch(panelSource, /button\('Xóa ảnh'/);
+    assert.match(panelBindingSource, /images:\s*getGenerationImageUrls\(generation\)/);
+    assert.match(panelBindingSource, /initialActiveIndex:\s*generation\.activeImageIndex/);
     assert.match(cssSource, /\.ih46-lightbox\s*\{[^}]*position:\s*fixed/s);
     assert.match(cssSource, /body\.ih46-lightbox-open\s*\{[^}]*overflow:\s*hidden/s);
 });

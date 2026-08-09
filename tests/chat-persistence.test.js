@@ -73,6 +73,50 @@ test('P1-05 persists sibling paragraph generations without overwriting them', as
     assert.equal(context.chat[0].extra.ih46_generation.jobId, 'job-b');
 });
 
+test('P2-04D.7B retry persistence keeps old media until success then appends the result', async () => {
+    const context = makeContext(async () => {});
+    context.chat[0].extra.ih46_generation = {
+        bindingId: 'block-a',
+        jobId: 'job-old',
+        state: 'ready',
+        media: [{ id: 'old', url: 'old.png' }],
+        activeImageIndex: 0,
+        unknown: { keep: true },
+    };
+    context.chat[0].extra.ih46_generations = [{
+        ...context.chat[0].extra.ih46_generation,
+    }];
+    const ownership = captureMessageOwnership(context, 0);
+
+    await persistOwnedGeneration(context, ownership, {
+        bindingId: 'block-a',
+        jobId: 'job-new',
+        state: 'queued',
+    }, { mediaMode: 'preserve' });
+
+    assert.deepEqual(
+        context.chat[0].extra.ih46_generations[0].media.map(item => item.id),
+        ['old'],
+    );
+    assert.deepEqual(context.chat[0].extra.ih46_generations[0].unknown, { keep: true });
+
+    await persistOwnedGeneration(context, ownership, {
+        bindingId: 'block-a',
+        jobId: 'job-new',
+        state: 'ready',
+        media: [{ id: 'new', url: 'new.png' }],
+    }, { mediaMode: 'append' });
+
+    const binding = context.chat[0].extra.ih46_generations[0];
+    assert.deepEqual(binding.media.map(item => item.id), ['old', 'new']);
+    assert.equal(binding.activeImageIndex, 1);
+    assert.deepEqual(binding.unknown, { keep: true });
+    assert.deepEqual(
+        context.chat[0].extra.ih46_generation.media.map(item => item.id),
+        ['old', 'new'],
+    );
+});
+
 test('save failure rolls generation metadata back without losing other fields', async () => {
     const context = makeContext(async () => {
         throw new Error('disk unavailable');

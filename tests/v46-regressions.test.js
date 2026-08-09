@@ -234,6 +234,39 @@ async function runRegressionTests() {
         assert.strictEqual(params.batch_size, 1);
     });
 
+    runAssert('UI preflight materializes v45 workflow placeholder aliases', () => {
+        const params = generationSettingsToParams({
+            negativePrompt: 'bad anatomy',
+            cfg: 2.5,
+            sampler: 'dpmpp_2m',
+            model: 'legacy-model.safetensors',
+        }, 'portrait');
+        const legacyWorkflow = {
+            '1': {
+                class_type: 'CheckpointLoaderSimple',
+                inputs: { ckpt_name: '%MODEL_NAME%' },
+            },
+            '2': {
+                class_type: 'CLIPTextEncode',
+                inputs: { text: '%negative_prompt%' },
+            },
+            '3': {
+                class_type: 'KSampler',
+                inputs: {
+                    cfg: '%cfg_scale%',
+                    sampler_name: '%sampler_name%',
+                },
+            },
+        };
+
+        const { workflow, unresolvedPlaceholders } = materializeParameters(legacyWorkflow, params);
+        assert.deepStrictEqual(unresolvedPlaceholders, []);
+        assert.strictEqual(workflow['1'].inputs.ckpt_name, 'legacy-model.safetensors');
+        assert.strictEqual(workflow['2'].inputs.text, 'bad anatomy');
+        assert.strictEqual(workflow['3'].inputs.cfg, 2.5);
+        assert.strictEqual(workflow['3'].inputs.sampler_name, 'dpmpp_2m');
+    });
+
     runAssert('Legacy batch settings and workflow params are forced to one image', () => {
         const settings = createDefaultSettings();
         settings.generation.batchSize = 8;

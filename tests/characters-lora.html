@@ -18,13 +18,25 @@
             max-width: 1500px;
             margin: 0 auto;
         }
+
+        #fixture-controls {
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            margin: 0 auto 16px;
+        }
     </style>
 </head>
 <body>
+    <nav id="fixture-controls" aria-label="Đổi Character Card kiểm thử">
+        <button type="button" id="fixture-card-aria">Mở card Aria</button>
+        <button type="button" id="fixture-card-other">Mở card khác</button>
+    </nav>
     <main id="fixture" data-ih46></main>
     <script type="module">
         import { EXT_SETTINGS_KEY, LORA_TRIGGER } from '../lib/constants.js';
         import { createDefaultSettings, createLoraBinding } from '../lib/schema.js';
+        import { createLibraryCharacter } from '../lib/character-library-schema.js';
         import * as store from '../lib/store.js';
         import { CharactersPage } from '../ui/pages/characters.js';
 
@@ -68,6 +80,29 @@
             }),
             id: 'fixture-duplicate',
         }];
+        settings.characterLibrary.characters['character:fixture:luna'] = createLibraryCharacter({
+            id: 'character:fixture:luna',
+            displayName: 'Luna',
+            aliases: ['Moon keeper'],
+            source: { type: 'image-helper' },
+        });
+
+        const fixtureLorebooks = {
+            'Aria Lore': {
+                name: 'Aria Lore',
+                entries: {
+                    12: { uid: 12, key: ['aria'], content: 'Aria carries a silver compass.', comment: 'Dấu hiệu Aria' },
+                    13: { uid: 13, constant: true, content: 'The scene uses soft moonlight.', comment: 'Ánh sáng' },
+                },
+            },
+            'Scene Book': {
+                name: 'Scene Book',
+                entries: {
+                    21: { uid: 21, constant: true, content: 'A quiet mountain shrine at dusk.', comment: 'Bối cảnh chính' },
+                    22: { uid: 22, disable: true, constant: true, content: 'A hidden storm layer.', comment: 'Bão ẩn' },
+                },
+            },
+        };
 
         const host = {
             extensionSettings: { [EXT_SETTINGS_KEY]: settings },
@@ -76,14 +111,37 @@
             characters: [{
                 name: 'Aria',
                 avatar: 'aria.png',
-                data: { extensions: { world: 'Aria Lore' } },
-            }],
-            loadWorldInfo: async () => ({
-                name: 'Aria Lore',
-                entries: {
-                    12: { uid: 12, content: 'Fixture entry' },
+                data: {
+                    extensions: { world: 'Aria Lore' },
+                    character_book: {
+                        name: 'Aria · Lorebook nhúng',
+                        entries: [{
+                            id: 31,
+                            keys: ['Aria'],
+                            content: 'Aria has silver hair, amber eyes, and a calm expression.',
+                            comment: 'Aria (Chi tiết)',
+                            enabled: true,
+                        }, {
+                            id: 32,
+                            keys: ['Luna', 'Moon keeper'],
+                            content: 'Luna has long black hair, pale blue eyes, and a crescent hairpin.',
+                            comment: 'Luna (Chi tiết)',
+                            enabled: true,
+                        }],
+                    },
                 },
-            }),
+            }, {
+                name: 'Card khác không được trộn',
+                avatar: 'other-card.png',
+                data: {
+                    character_book: {
+                        name: 'Lorebook card khác',
+                        entries: [{ id: 91, keys: ['Other'], content: 'Must not appear for Aria.', comment: 'Other' }],
+                    },
+                },
+            }],
+            getWorldInfoNames: async () => Object.keys(fixtureLorebooks),
+            loadWorldInfo: async name => fixtureLorebooks[name] || null,
         };
         store.initStore(host);
 
@@ -111,13 +169,27 @@
             getSnapshot: () => connectionSnapshot,
         };
 
-        const page = await CharactersPage.render({
-            store,
-            shell: { setDirty: () => {} },
-            hostAdapter: host,
-            connectionSession,
+        const fixtureRoot = document.getElementById('fixture');
+        const renderFixturePage = async () => {
+            CharactersPage.unmount();
+            fixtureRoot.replaceChildren();
+            const page = await CharactersPage.render({
+                store,
+                shell: { setDirty: () => {} },
+                hostAdapter: host,
+                connectionSession,
+            });
+            fixtureRoot.appendChild(page);
+        };
+        document.getElementById('fixture-card-aria').addEventListener('click', async () => {
+            host.characterId = 0;
+            await renderFixturePage();
         });
-        document.getElementById('fixture').appendChild(page);
+        document.getElementById('fixture-card-other').addEventListener('click', async () => {
+            host.characterId = 1;
+            await renderFixturePage();
+        });
+        await renderFixturePage();
         document.body.dataset.fixtureReady = 'true';
     </script>
 </body>

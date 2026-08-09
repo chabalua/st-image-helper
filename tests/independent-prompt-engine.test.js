@@ -5,6 +5,15 @@ import {
     buildIndependentLlmMessages,
     IndependentPromptEngine,
 } from '../lib/independent-prompt-engine.js';
+import { numberLatestParagraphs } from '../lib/prompt-authoring.js';
+
+test('P1-03 numbers only content paragraphs and excludes trailing status HTML', () => {
+    const source = '<content>\n\nStory one.\n\nStory two.\n\n</content>\n\n<div>\n\nStatus.\n\n</div>';
+    assert.equal(
+        numberLatestParagraphs(source),
+        '[P1] Story one.\n\n[P2] Story two.',
+    );
+});
 
 test('P1-03 builds bounded history before the current message and numbers latest paragraphs', () => {
     const messages = buildIndependentLlmMessages({

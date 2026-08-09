@@ -47,8 +47,8 @@
         // 1. Settings UI
         window.openSettings = async () => {
             const shell = await createSettingsUI({});
-            // Navigate to different routes to ensure they work
-            shell.router.navigate('overview', { shell, store: {} });
+            await shell.router.navigate('overview', shell.getPageContext());
+            return shell;
         };
         
         // 2. Inline Panel
@@ -119,7 +119,11 @@
             });
         };
 
-        window.openInlinePanel();
+        if (new URLSearchParams(window.location.search).get('view') === 'settings') {
+            await window.openSettings();
+        } else {
+            window.openInlinePanel();
+        }
         document.documentElement.setAttribute('data-fixture-ready', 'true');
     </script>
 </body>
